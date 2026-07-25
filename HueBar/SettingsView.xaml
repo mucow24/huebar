@@ -8,9 +8,9 @@
              UseLayoutRounding="True"
              SnapsToDevicePixels="True">
 
-    <!-- Colour brushes are NOT declared here: they're injected into this dictionary at runtime by
+    <!-- Color brushes are NOT declared here: they're injected into this dictionary at runtime by
          ApplyTheme() from the HueBar.Core ThemePalette (light or dark, per the OS preference), which
-         is why every colour below is a DynamicResource. Only the theme-invariant styles live here. -->
+         is why every color below is a DynamicResource. Only the theme-invariant styles live here. -->
     <UserControl.Resources>
         <!-- Secondary (neutral) button -->
         <Style x:Key="SecondaryButton" TargetType="Button">
@@ -85,7 +85,7 @@
             </Setter>
         </Style>
 
-        <!-- Subtle, borderless text button (Forget). Accent-coloured on hover. -->
+        <!-- Subtle, borderless text button (Forget). Accent-colored on hover. -->
         <Style x:Key="SubtleButton" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}" />
             <Setter Property="Background" Value="Transparent" />

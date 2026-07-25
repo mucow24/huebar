@@ -5,7 +5,7 @@ namespace HueBar.Tests;
 public class BridgePairingTests
 {
     // An injected "delay" that returns instantly but still honors cancellation, so the loop
-    // runs at full speed in tests yet a cancelled token ends it exactly as a real delay would.
+    // runs at full speed in tests yet a canceled token ends it exactly as a real delay would.
     private static readonly Func<CancellationToken, Task> InstantWait =
         ct => { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; };
 
@@ -76,7 +76,7 @@ public class BridgePairingTests
     }
 
     [Fact]
-    public async Task An_already_cancelled_token_times_out_without_attempting()
+    public async Task An_already_canceled_token_times_out_without_attempting()
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -107,7 +107,7 @@ public class BridgePairingTests
     public async Task A_cancellation_not_caused_by_the_deadline_propagates_as_a_failure()
     {
         // HttpClient.Timeout also surfaces as an OperationCanceledException — but with the
-        // pairing token NOT cancelled. That's "nothing answered at that address", not "the user
+        // pairing token NOT canceled. That's "nothing answered at that address", not "the user
         // never pressed the button", so it must escape the loop as the connectivity failure it
         // is rather than being reported as a pairing timeout.
         await Assert.ThrowsAsync<TaskCanceledException>(() => BridgePairing.RunAsync(

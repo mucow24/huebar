@@ -7,7 +7,7 @@ public enum PairingStatus
     Connected,
     /// <summary>The bridge rejected pairing for a reason other than "link button not pressed".</summary>
     BridgeError,
-    /// <summary>The link button was never pressed before the deadline (the token cancelled).</summary>
+    /// <summary>The link button was never pressed before the deadline (the token canceled).</summary>
     TimedOut,
 }
 
