@@ -11,9 +11,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
+    private readonly FluentMenuRenderer _renderer;
+    private readonly Font _menuFont = FluentMenu.CreateFont();
     private readonly HueClient _hue = new();
 
     private AppSettings _settings;
+    private AppTheme _theme;
     private List<Room> _rooms = new();
     private SettingsForm? _settingsForm;
     private bool _refreshing;
@@ -22,11 +25,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         _settings = AppSettings.Load();
 
+        _theme = SystemThemeReader.Current();
+        _renderer = new FluentMenuRenderer(MenuPalette.For(_theme));
+
         _menu = new ContextMenuStrip();
+        FluentMenu.Apply(_menu, _renderer, _menuFont);
         _menu.Opening += (_, _) =>
         {
             // Show the menu immediately from cached data, then refresh in the background
             // so the *next* open reflects any rooms/scenes changed in the Hue app.
+            ApplyCurrentTheme();
             BuildMenu();
             _ = RefreshInBackgroundAsync();
         };
@@ -59,22 +67,39 @@ internal sealed class TrayApplicationContext : ApplicationContext
         method?.Invoke(_notifyIcon, null);
     }
 
+    /// <summary>
+    /// Repaints the menu in the OS's current light/dark preference. The user can flip the system
+    /// theme while the app sits in the tray, and the menu is rebuilt on every open anyway, so this
+    /// is the natural place to notice.
+    /// </summary>
+    private void ApplyCurrentTheme()
+    {
+        var current = SystemThemeReader.Current();
+        if (current == _theme)
+            return;
+
+        _theme = current;
+        _renderer.Palette = MenuPalette.For(current);
+        FluentMenu.Recolor(_menu, _renderer);
+        // Submenus are rebuilt (and reconfigured) by BuildMenu on every open, so they follow along.
+    }
+
     private void BuildMenu()
     {
-        _menu.Items.Clear();
+        ClearMenu();
 
         if (!_settings.IsConnected)
         {
-            _menu.Items.Add(Disabled("Not connected to a bridge"));
+            _menu.Items.Add(FluentMenu.Label("Not connected to a bridge"));
             _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add("Connect to bridge…", null, (_, _) => ShowSettings());
+            _menu.Items.Add(FluentMenu.Item("Connect to bridge…", (_, _) => ShowSettings()));
         }
         else if (_rooms.Count == 0)
         {
-            _menu.Items.Add(Disabled("No rooms found"));
+            _menu.Items.Add(FluentMenu.Label("No rooms found"));
             _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add("Refresh", null, async (_, _) => await RefreshRoomsAsync());
-            _menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+            _menu.Items.Add(FluentMenu.Item("Refresh", async (_, _) => await RefreshRoomsAsync()));
+            _menu.Items.Add(FluentMenu.Item("Settings…", (_, _) => ShowSettings()));
         }
         else
         {
@@ -82,46 +107,53 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _menu.Items.Add(BuildRoomItem(room));
 
             _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add("Refresh rooms & scenes", null, async (_, _) => await RefreshRoomsAsync());
-            _menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+            _menu.Items.Add(FluentMenu.Item("Refresh rooms & scenes", async (_, _) => await RefreshRoomsAsync()));
+            _menu.Items.Add(FluentMenu.Item("Settings…", (_, _) => ShowSettings()));
         }
 
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add("Exit", null, (_, _) => ExitApp());
+        _menu.Items.Add(FluentMenu.Item("Exit", (_, _) => ExitApp()));
+    }
+
+    /// <summary>
+    /// Empties the menu, disposing what was there. Every open rebuilds the items, and each room item
+    /// owns a submenu (a window with a handle of its own), so dropping them without disposing would
+    /// leak a handle per room per open.
+    /// </summary>
+    private void ClearMenu()
+    {
+        var previous = _menu.Items.Cast<ToolStripItem>().ToArray();
+        _menu.Items.Clear();
+        foreach (var item in previous)
+            item.Dispose();
     }
 
     private ToolStripMenuItem BuildRoomItem(Room room)
     {
-        var roomItem = new ToolStripMenuItem(room.Name);
+        var roomItem = FluentMenu.Submenu(room.Name, _renderer, _menuFont);
 
         if (room.Scenes.Count == 0)
         {
-            roomItem.DropDownItems.Add(Disabled("(no scenes)"));
+            roomItem.DropDownItems.Add(FluentMenu.Label("No scenes"));
         }
         else
         {
             foreach (var scene in room.Scenes)
             {
-                var sceneItem = new ToolStripMenuItem(scene.Name);
                 // Capture by local to avoid the closed-over-loop-variable trap.
                 var r = room;
                 var sc = scene;
-                sceneItem.Click += async (_, _) => await ActivateAsync(r, sc);
-                roomItem.DropDownItems.Add(sceneItem);
+                roomItem.DropDownItems.Add(FluentMenu.Item(scene.Name, async (_, _) => await ActivateAsync(r, sc)));
             }
         }
 
         // "All off" at the bottom of every room, to switch the whole room off.
         roomItem.DropDownItems.Add(new ToolStripSeparator());
-        var offItem = new ToolStripMenuItem("All off");
         var roomForOff = room;
-        offItem.Click += async (_, _) => await TurnRoomOffAsync(roomForOff);
-        roomItem.DropDownItems.Add(offItem);
+        roomItem.DropDownItems.Add(FluentMenu.Item("All off", async (_, _) => await TurnRoomOffAsync(roomForOff)));
 
         return roomItem;
     }
-
-    private static ToolStripMenuItem Disabled(string text) => new(text) { Enabled = false };
 
     private async Task ActivateAsync(Room room, SceneRef scene)
     {
@@ -224,5 +256,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         ExitThread();
+    }
+
+    // Runs once the message loop has ended, so the menu isn't torn down underneath the click that
+    // asked to exit.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _menu.Dispose();
+            _menuFont.Dispose();
+            _notifyIcon.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }
