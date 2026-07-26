@@ -39,4 +39,27 @@
     <ProjectReference Include="..\HueBar.Core\HueBar.Core.csproj" />
   </ItemGroup>
 
+  <!--
+    WinUI compiles every XAML resource — including the Fluent control styles the whole app depends
+    on — into <AssemblyName>.pri, and resolves them through it at runtime. `dotnet build` writes
+    that file next to the exe, but `dotnet publish` does not carry it into the publish directory,
+    so a published unpackaged WinUI 3 app silently loses XamlControlsResources and falls back to
+    unstyled controls: square corners, no acrylic, wrong highlight. It runs, and it looks like a
+    different (much older) toolkit.
+
+    Publishing is the only way this app is ever delivered, so the failure is invisible during
+    development and total in the artifact. Put the file back.
+  -->
+  <Target Name="PublishWinUIResourceIndex" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <_HueBarPri Include="$(TargetDir)$(AssemblyName).pri" />
+      <ResolvedFileToPublish Include="@(_HueBarPri)" Condition="Exists('%(FullPath)')">
+        <RelativePath>$(AssemblyName).pri</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+    <Error Condition="!Exists('$(TargetDir)$(AssemblyName).pri')"
+           Text="$(AssemblyName).pri was not produced by the build. Publishing without it yields an app that renders with fallback styles instead of Fluent ones." />
+  </Target>
+
 </Project>

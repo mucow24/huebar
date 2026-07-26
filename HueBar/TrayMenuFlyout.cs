@@ -14,7 +14,21 @@ internal static class TrayMenuFlyout
 {
     public static MenuFlyout Build(IReadOnlyList<TrayMenuNode> nodes, Action<TrayMenuItem> invoke)
     {
-        var flyout = new MenuFlyout();
+        var flyout = new MenuFlyout
+        {
+            // WinUI's default entrance transition slides the flyout in vertically. That reads fine
+            // on a menu attached to a button in a window; on a tray menu, which the user expects to
+            // be *already there* the instant they click, it reads as lag. Win32 tray menus appear
+            // immediately, and matching that is the less intrusive behavior.
+            //
+            // This is the supported switch on the control (FlyoutBase), not a re-templating: every
+            // other visual — corners, hover, acrylic, chevrons, fonts — is still the system's.
+            // Note it is on/off only; softening the transition instead would mean overriding
+            // MenuFlyoutPresenterStyle and hand-authoring the animation, which is precisely the
+            // kind of thing this file exists to avoid.
+            AreOpenCloseAnimationsEnabled = false,
+        };
+
         foreach (var element in BuildItems(nodes, invoke))
             flyout.Items.Add(element);
         return flyout;
