@@ -60,6 +60,9 @@ internal sealed class TrayIcon : IDisposable
     private const uint WM_SETTINGCHANGE = 0x001A;
     private const uint WM_DPICHANGED = 0x02E0;
 
+    private const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_DONOTROUND = 1;
+
     private readonly Window _window;
     private readonly AppWindow _appWindow;
     private readonly Grid _anchor;
@@ -101,9 +104,18 @@ internal sealed class TrayIcon : IDisposable
 
         // Windows clamps a top-level window to SM_CXMINTRACK/SM_CYMINTRACK, so asking AppWindow for
         // 1x1 silently gets you ~198x56 and an opaque rectangle painted at the cursor under the
-        // menu. Clipping the window to a 1x1 region is what actually makes it invisible. The window
-        // owns the region once set, so it must not be deleted here.
+        // menu. Clipping the window to a 1x1 region is what stops it painting. The window owns the
+        // region once set, so it must not be deleted here.
         SetWindowRgn(_hwnd, CreateRectRgn(0, 0, 1, 1), bRedraw: false);
+
+        // The region governs what the window paints; it does not govern its frame. Windows 11
+        // rounds every top-level window and strokes the rounded corners from the *window rect*, so
+        // the clamped-up anchor traced a button-shaped outline across the taskbar for as long as the
+        // menu was open. Opting out of the rounding removes the stroke with it, which is all this
+        // window needs — it has no chrome anyone is meant to see. (Windows 10 neither supports the
+        // attribute nor rounds windows, so the failed HRESULT there is the right outcome.)
+        int corners = DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corners, sizeof(int));
 
         _anchor = new Grid();
         _window.Content = _anchor;
@@ -449,6 +461,9 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, uint attribute, ref int value, int size);
 }
 
 internal enum BalloonKind
