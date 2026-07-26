@@ -1,95 +1,86 @@
-using System.Threading;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
+using System.Runtime.InteropServices;
 using HueBar.Core;
-
-// This project references both WinForms and WPF, so these type names are ambiguous; pin them to WPF
-// (the rows we build in code-behind are WPF controls painted with WPF brushes).
-using Brush = System.Windows.Media.Brush;
-using Brushes = System.Windows.Media.Brushes;
-using Button = System.Windows.Controls.Button;
-using RadioButton = System.Windows.Controls.RadioButton;
-using HorizontalAlignment = System.Windows.HorizontalAlignment;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.System;
 
 namespace HueBar;
 
 /// <summary>
-/// The settings pane (WPF). Lists the bridges HueBar has paired with and lets you switch the
-/// active one (instant — no link-button press, because the app key is already stored), add another
-/// bridge (discover or type its IP, then pair once), forget one, and toggle whether zones appear
-/// in the tray menu. On any change the (shared) <see cref="AppSettings"/> is saved to disk; the
-/// tray reloads it when this window closes.
+/// The settings window. Lists the bridges HueBar has paired with and lets you switch the active one
+/// (instant — no link-button press, because the app key is already stored), add another bridge
+/// (discover or type its IP, then pair once), forget one, and toggle whether zones appear in the
+/// tray menu. On any change the shared <see cref="AppSettings"/> is saved to disk; the tray reloads
+/// it when this window closes.
 ///
-/// Rendered inside the WinForms tray shell via <c>ElementHost</c> (see <see cref="SettingsForm"/>).
-/// Hosting on the app's single WinForms UI thread means these async handlers resume on that
-/// thread, so touching the WPF controls after each <c>await</c> is safe.
+/// There is no theming code: WinUI controls follow the system's light/dark preference, accent color
+/// and high-contrast settings on their own.
 /// </summary>
-public partial class SettingsView : System.Windows.Controls.UserControl
+public sealed partial class SettingsWindow : Window
 {
+    /// <summary>Initial window size, in device-independent pixels.</summary>
+    private const int WidthDips = 540;
+    private const int HeightDips = 640;
+
     private readonly HueClient _hue;
     private readonly AppSettings _settings;
     private CancellationTokenSource? _cts;
 
-    /// <summary>Raised when the content height changes (list re-rendered, or status text wrapped),
-    /// so the host form can refit. See <see cref="SettingsForm"/>.</summary>
-    public event EventHandler? ContentSizeChanged;
-
-    public SettingsView(HueClient hue, AppSettings settings)
+    public SettingsWindow(HueClient hue, AppSettings settings)
     {
         _hue = hue;
         _settings = settings;
 
         InitializeComponent();
 
-        // Paint with the OS's current light/dark preference. WPF has no built-in dark theme, so the
-        // brushes the XAML references via DynamicResource are supplied here from the Core palette.
-        ApplyTheme(SystemThemeReader.Current());
+        Title = "HueBar — Settings";
+        // Mica is the Windows 11 material for app windows; the OS draws it, including its dark
+        // variant and its fallback on machines where it is unavailable.
+        SystemBackdrop = new MicaBackdrop();
+
+        SizeAndCenter();
 
         _includeZones.IsChecked = _settings.IncludeZones;
         RenderBridges();
 
         if (_settings.IsConnected)
             SetStatus($"Controlling {_settings.ActiveBridge!.DisplayName}. Switch bridges above, or add another below.");
+
+        Closed += (_, _) => CancelPending();
     }
 
-    /// <summary>
-    /// Injects the palette for <paramref name="theme"/> into this control's resource dictionary,
-    /// under the keys the XAML styles reference with <c>DynamicResource</c>. The theme decision and
-    /// the colors themselves live in HueBar.Core (and are unit-tested); this just turns hex into
-    /// <see cref="SolidColorBrush"/>es WPF can paint with.
-    /// </summary>
-    private void ApplyTheme(AppTheme theme)
+    private void SizeAndCenter()
     {
-        var palette = ThemePalette.For(theme);
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var id = Win32Interop.GetWindowIdFromWindow(hwnd);
+        var appWindow = AppWindow.GetFromWindowId(id);
 
-        Resources["BackgroundBrush"] = Brush(palette.Background);
-        Resources["TextBrush"] = Brush(palette.Text);
-        Resources["SubtleTextBrush"] = Brush(palette.SubtleText);
-        Resources["AccentBrush"] = Brush(palette.Accent);
-        Resources["AccentHoverBrush"] = Brush(palette.AccentHover);
-        Resources["AccentPressedBrush"] = Brush(palette.AccentPressed);
-        Resources["OnAccentTextBrush"] = Brush(palette.OnAccentText);
-        Resources["ControlBorderBrush"] = Brush(palette.ControlBorder);
-        Resources["ControlFillBrush"] = Brush(palette.ControlFill);
-        Resources["ControlHoverFillBrush"] = Brush(palette.ControlHoverFill);
-        Resources["ControlPressedFillBrush"] = Brush(palette.ControlPressedFill);
-        Resources["TextBoxBackgroundBrush"] = Brush(palette.TextBoxBackground);
+        if (appWindow.Presenter is OverlappedPresenter presenter)
+            presenter.IsMaximizable = false;
+
+        // AppWindow works in physical pixels; the sizes above are DIPs.
+        double scale = GetDpiForWindow(hwnd) / 96.0;
+        int width = (int)Math.Round(WidthDips * scale);
+        int height = (int)Math.Round(HeightDips * scale);
+
+        var work = DisplayArea.GetFromWindowId(id, DisplayAreaFallback.Primary).WorkArea;
+        appWindow.MoveAndResize(new RectInt32(
+            work.X + (work.Width - width) / 2,
+            work.Y + (work.Height - height) / 2,
+            width,
+            height));
     }
 
-    private static SolidColorBrush Brush(string hex)
-    {
-        // Fully qualified: both System.Drawing and System.Windows.Media are in scope in this
-        // WinForms-hosting project, so bare Color/ColorConverter would be ambiguous.
-        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex)!;
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     // ---- Bridge list ----------------------------------------------------------
 
-    /// <summary>Rebuilds the bridge rows from the current settings and refits the host form.</summary>
     private void RenderBridges()
     {
         _bridgeList.Children.Clear();
@@ -97,8 +88,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         _emptyBridges.Visibility = _settings.Bridges.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var bridge in _settings.Bridges)
             _bridgeList.Children.Add(BuildBridgeRow(bridge));
-
-        ContentSizeChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private UIElement BuildBridgeRow(BridgeEntry bridge)
@@ -109,40 +98,37 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         text.Children.Add(new TextBlock
         {
             Text = bridge.DisplayName,
-            FontSize = 14.5,
-            Foreground = (Brush)Resources["TextBrush"],
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         // Show the IP on its own line only when the primary label is a *name* (else it would repeat).
         if (!string.Equals(bridge.DisplayName, bridge.BridgeIp, StringComparison.Ordinal))
         {
+            // Styled, not assigned a resolved Brush: a Brush instance pulled out of the dictionary
+            // is a snapshot and would keep the old theme's color if the system flipped light/dark
+            // while this window is open. The Setter in BridgeIpText uses ThemeResource, which
+            // re-resolves.
             text.Children.Add(new TextBlock
             {
                 Text = bridge.BridgeIp,
-                FontSize = 12,
-                Margin = new Thickness(0, 1, 0, 0),
-                Foreground = (Brush)Resources["SubtleTextBrush"],
+                Style = (Style)_root.Resources["BridgeIpText"],
             });
         }
 
         var radio = new RadioButton
         {
             GroupName = "bridges",
-            Style = (Style)FindResource("BridgeRadio"),
             Content = text,
             IsChecked = isActive,
             Tag = bridge.Id,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center,
         };
         // Attached AFTER IsChecked is set above, so re-rendering never re-fires this as a "switch".
         radio.Checked += OnBridgeChecked;
         Grid.SetColumn(radio, 0);
 
-        var forget = new Button
+        var forget = new HyperlinkButton
         {
             Content = "Forget",
-            Style = (Style)FindResource("SubtleButton"),
             Tag = bridge.Id,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -155,13 +141,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         grid.Children.Add(radio);
         grid.Children.Add(forget);
 
-        return new Border
-        {
-            Padding = new Thickness(8, 8, 6, 8),
-            CornerRadius = new CornerRadius(6),
-            Background = isActive ? (Brush)Resources["ControlHoverFillBrush"] : Brushes.Transparent,
-            Child = grid,
-        };
+        return new Grid { Children = { grid }, Padding = new Thickness(4, 2, 4, 2) };
     }
 
     private void OnBridgeChecked(object sender, RoutedEventArgs e)
@@ -170,14 +150,13 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         {
             _settings.SetActiveBridge(id);
             _settings.Save();
-            RenderBridges(); // move the active-row highlight to the new selection
             SetStatus($"Switched to {_settings.ActiveBridge?.DisplayName}.");
         }
     }
 
     private void OnForget(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string id })
+        if (sender is HyperlinkButton { Tag: string id })
         {
             _settings.RemoveBridge(id);
             _settings.Save();
@@ -195,6 +174,16 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     }
 
     // ---- Add a bridge (discover + pair) --------------------------------------
+
+    private void OnIpBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // WinUI has no IsDefault on Button; Enter in the IP box is the natural equivalent.
+        if (e.Key == VirtualKey.Enter && _connectButton.IsEnabled)
+        {
+            e.Handled = true;
+            OnConnect(_connectButton, new RoutedEventArgs());
+        }
+    }
 
     private async void OnDiscover(object sender, RoutedEventArgs e)
     {
@@ -276,8 +265,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         }
         catch (OperationCanceledException)
         {
-            // Not the pairing deadline (BridgePairing folds that into TimedOut) — this is the
-            // HTTP request itself giving up because nothing answered at that address.
+            // Not the pairing deadline (BridgePairing folds that into TimedOut) — this is the HTTP
+            // request itself giving up because nothing answered at that address.
             SetStatus("The bridge did not respond. Check the IP address and that the bridge is reachable.");
         }
         catch (Exception ex)
@@ -293,14 +282,10 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         }
     }
 
-    private void SetStatus(string text)
-    {
-        _statusLabel.Text = text;
-        ContentSizeChanged?.Invoke(this, EventArgs.Empty);
-    }
+    private void SetStatus(string text) => _statusLabel.Text = text;
 
-    /// <summary>Cancels any in-flight pairing wait; called by the host form when it closes.</summary>
-    public void CancelPending()
+    /// <summary>Cancels any in-flight pairing wait.</summary>
+    private void CancelPending()
     {
         _cts?.Cancel();
         _cts?.Dispose();

@@ -28,8 +28,8 @@ is exactly the kind of thing that breaks silently. This policy keeps that logic 
 
 ## Where tests live
 
-All logic worth testing lives in **`HueBar.Core`** (a plain `net8.0` library with no
-WinForms/WPF dependency), so the whole suite runs headlessly on any OS.
+All logic worth testing lives in **`HueBar.Core`** (a plain `net10.0` library with no
+UI-toolkit dependency), so the whole suite runs headlessly on any OS.
 
 - Test project: [`HueBar.Tests`](HueBar.Tests) — [xUnit](https://xunit.net/).
 - Run locally: `dotnet test HueBar.sln`
@@ -45,9 +45,7 @@ WinForms/WPF dependency), so the whole suite runs headlessly on any OS.
 | `AppSettings` | unit | The bridge list + active-bridge pointer (add / re-pair / switch / forget), `IsConnected` via the active bridge, legacy single-bridge → list migration, JSON round-trip, and corrupt/missing-file recovery |
 | `BridgePairing` | unit | The retry-until-link-pressed / timeout / bridge-error loop, with an injected clock so it runs instantly |
 | `PairResult` / models | unit | Factory methods, `LinkButtonNotPressed`, `[JsonPropertyName]` wiring against real bridge JSON shapes |
-| `SystemTheme` / `ThemePalette` | unit | Windows `AppsUseLightTheme` value → light/dark (incl. missing/wrong-type), palette selection, the light theme staying byte-for-byte what shipped, and WCAG contrast in both themes |
-| `MenuPalette` | unit | The tray menu's flyout colors in both themes: text legible at rest, hovered and pressed; disabled rows dimmer than live ones but still readable; border and separators visible without becoming heavy rules; hover/pressed fills distinct |
-| `MenuText` | unit | Escaping menu labels so a bridge-supplied name containing `&` displays literally instead of being eaten as a keyboard mnemonic |
+| `TrayMenuModel` | unit | The tray menu's *shape* in every state: the disconnected / no-rooms / rooms branches, a submenu per room with its scenes plus "All off", the ids each command carries, the "Exit is last" and "Settings always reachable" invariants, separator placement, and labels staying verbatim (a room called `Mum & Dad's` must not gain a second ampersand) |
 
 \* "integration" here = the client exercised end-to-end against a stubbed transport, not
 the happy-path-only "does it return non-null" variety.
@@ -59,23 +57,22 @@ raise a coverage number on code where the test would assert nothing meaningful:
 
 - **`IconFactory`** — runtime GDI+ drawing. There is no behavioral contract to assert
   beyond "it produced an icon"; a pixel-diff test would be brittle and prove little.
-- **`FluentMenuRenderer` / `FluentMenu`** — the tray menu's paint code and flyout setup: rounded
-  rects, chevrons, row metrics, the DWM rounded-corner call. Same reasoning as `IconFactory` —
-  it's drawing, verified by eye. The parts with a real contract were extracted to Core:
-  `MenuPalette` (the colors, incl. their contrast) and `MenuText` (mnemonic escaping).
-- **`TrayApplicationContext`, `SettingsForm`, `SettingsView` (WinForms/WPF)** — UI shells
-  and event wiring. The *logic* they used to contain (the pairing loop) has been extracted
-  into `BridgePairing` in Core and is tested there. What remains is presentation: menu
-  construction, `ElementHost` sizing, status-string mapping, building the bridge-list rows and
-  wiring switch/forget/connect to the tested `AppSettings` methods, and applying the theme palette
-  (turning the Core `ThemePalette` into brushes, and the DWM dark-title-bar call). The theme
-  *decision* — reading the OS preference and picking the palette — lives in `SystemTheme` /
-  `ThemePalette` in Core and is tested there.
-- **`SystemThemeReader`** — the one-line registry read for the OS theme. The platform call
-  (`Registry.GetValue`) can't run headlessly; its result is handed to the tested
-  `SystemTheme.FromRegistryValue` in Core, so the branchy part is covered and only the read
-  itself is exempt (like `IconFactory`).
-- **`Program.Main`** — process entry point / argument dispatch.
+- **`TrayIcon`** — `Shell_NotifyIcon` interop and the anchor window that hosts the flyout.
+  Every interesting line is a P/Invoke or a window-message branch; none of it runs without a
+  real shell, and a mock of `Shell_NotifyIcon` would only assert that we called the function
+  we just wrote a call to. This is verified by running the app: the icon appears, the menu
+  opens from both mouse and keyboard, and Exit removes the icon.
+- **`TrayMenuFlyout`** — projection of `TrayMenuNode` onto WinUI controls. It is a `switch`
+  with one arm per node type and no decisions of its own; the decisions live in
+  `TrayMenuModel`, which *is* tested. Note it throws on an unknown node type rather than
+  silently dropping it, so a model change that outgrows this layer fails loudly.
+- **`App` / `SettingsWindow` (WinUI)** — UI shells and event wiring. The *logic* they used to
+  contain has been extracted into Core and is tested there: the pairing loop in
+  `BridgePairing`, the menu's shape in `TrayMenuModel`. What remains is presentation and
+  wiring switch/forget/connect to the tested `AppSettings` methods.
+- **Theming** — there is nothing to test. WinUI resolves light/dark, high contrast and the
+  accent color from the system. The hand-authored palettes this project used to carry (and
+  test for contrast) are gone precisely because the OS now supplies them.
 
 If logic worth testing grows inside any of these, extract it into `HueBar.Core` and test
 it there, rather than reaching into the UI to test it in place.
