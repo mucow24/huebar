@@ -56,7 +56,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     /// <summary>
     /// Injects the palette for <paramref name="theme"/> into this control's resource dictionary,
     /// under the keys the XAML styles reference with <c>DynamicResource</c>. The theme decision and
-    /// the colours themselves live in HueBar.Core (and are unit-tested); this just turns hex into
+    /// the colors themselves live in HueBar.Core (and are unit-tested); this just turns hex into
     /// <see cref="SolidColorBrush"/>es WPF can paint with.
     /// </summary>
     private void ApplyTheme(AppTheme theme)

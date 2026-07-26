@@ -1,6 +1,6 @@
 namespace HueBar.Core;
 
-/// <summary>The app-level colour theme the settings window paints itself with.</summary>
+/// <summary>The app-level color theme the settings window paints itself with.</summary>
 public enum AppTheme
 {
     Light,
@@ -28,7 +28,7 @@ public static class SystemTheme
 }
 
 /// <summary>
-/// The full set of colours the settings window needs, for one theme. Colours are plain
+/// The full set of colors the settings window needs, for one theme. Colors are plain
 /// <c>#RRGGBB</c> hex strings so this stays free of any WPF/WinForms dependency; the UI layer
 /// converts them to the brush type it needs. Keys mirror the <c>DynamicResource</c> names used in
 /// <c>SettingsView.xaml</c>.
@@ -65,7 +65,7 @@ public sealed record ThemePalette
     public static ThemePalette For(AppTheme theme) => theme == AppTheme.Dark ? Dark : Light;
 
     /// <summary>
-    /// Windows 11 light Fluent palette. These are the exact colours the window shipped with before
+    /// Windows 11 light Fluent palette. These are the exact colors the window shipped with before
     /// it became theme-aware, so switching the UI over to this palette leaves the light look
     /// unchanged (pinned by <c>ThemePaletteTests</c>).
     /// </summary>
@@ -101,5 +101,66 @@ public sealed record ThemePalette
         ControlHoverFill = "#383838",
         ControlPressedFill = "#272727",
         TextBoxBackground = "#2D2D2D",
+    };
+}
+
+/// <summary>
+/// The colors the tray menu paints itself with, for one theme. A menu flyout is a different
+/// surface from the settings window — Windows 11 draws it lighter than the window in light mode and
+/// lighter than the window background in dark mode, with a hairline border and a *subtle* (not
+/// accent-colored) hover fill — so it gets its own palette rather than reusing
+/// <see cref="ThemePalette"/>.
+///
+/// As with <see cref="ThemePalette"/>, colors are plain <c>#RRGGBB</c> strings so this stays free
+/// of any drawing dependency; the WinForms renderer converts them to brushes and pens.
+/// </summary>
+public sealed record MenuPalette
+{
+    /// <summary>The flyout background.</summary>
+    public required string Surface { get; init; }
+
+    /// <summary>Hairline border around the flyout, separating it from whatever is behind.</summary>
+    public required string Border { get; init; }
+
+    /// <summary>Item text.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>Text of an item that can't be clicked (headings like "No rooms found").</summary>
+    public required string DisabledText { get; init; }
+
+    /// <summary>Fill behind the item under the pointer (and behind an item whose submenu is open).</summary>
+    public required string HoverFill { get; init; }
+
+    /// <summary>Fill behind an item being pressed.</summary>
+    public required string PressedFill { get; init; }
+
+    /// <summary>The thin rule between groups of items.</summary>
+    public required string Separator { get; init; }
+
+    /// <summary>The palette for the given theme.</summary>
+    public static MenuPalette For(AppTheme theme) => theme == AppTheme.Dark ? Dark : Light;
+
+    /// <summary>Windows 11 light flyout colors.</summary>
+    public static MenuPalette Light { get; } = new()
+    {
+        Surface = "#F9F9F9",
+        Border = "#E5E5E5",
+        Text = "#1B1B1B",
+        DisabledText = "#8D8D8D",
+        HoverFill = "#EDEDED",
+        PressedFill = "#E3E3E3",
+        Separator = "#E0E0E0",
+    };
+
+    /// <summary>Windows 11 dark flyout colors.</summary>
+    public static MenuPalette Dark { get; } = new()
+    {
+        Surface = "#2C2C2C",
+        Border = "#1E1E1E",
+        Text = "#F5F5F5",
+        DisabledText = "#7A7A7A",
+        HoverFill = "#3A3A3A",
+        PressedFill = "#343434",
+        Separator = "#3D3D3D",
     };
 }

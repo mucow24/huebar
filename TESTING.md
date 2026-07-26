@@ -46,6 +46,8 @@ WinForms/WPF dependency), so the whole suite runs headlessly on any OS.
 | `BridgePairing` | unit | The retry-until-link-pressed / timeout / bridge-error loop, with an injected clock so it runs instantly |
 | `PairResult` / models | unit | Factory methods, `LinkButtonNotPressed`, `[JsonPropertyName]` wiring against real bridge JSON shapes |
 | `SystemTheme` / `ThemePalette` | unit | Windows `AppsUseLightTheme` value → light/dark (incl. missing/wrong-type), palette selection, the light theme staying byte-for-byte what shipped, and WCAG contrast in both themes |
+| `MenuPalette` | unit | The tray menu's flyout colors in both themes: text legible at rest, hovered and pressed; disabled rows dimmer than live ones but still readable; border and separators visible without becoming heavy rules; hover/pressed fills distinct |
+| `MenuText` | unit | Escaping menu labels so a bridge-supplied name containing `&` displays literally instead of being eaten as a keyboard mnemonic |
 
 \* "integration" here = the client exercised end-to-end against a stubbed transport, not
 the happy-path-only "does it return non-null" variety.
@@ -57,6 +59,10 @@ raise a coverage number on code where the test would assert nothing meaningful:
 
 - **`IconFactory`** — runtime GDI+ drawing. There is no behavioral contract to assert
   beyond "it produced an icon"; a pixel-diff test would be brittle and prove little.
+- **`FluentMenuRenderer` / `FluentMenu`** — the tray menu's paint code and flyout setup: rounded
+  rects, chevrons, row metrics, the DWM rounded-corner call. Same reasoning as `IconFactory` —
+  it's drawing, verified by eye. The parts with a real contract were extracted to Core:
+  `MenuPalette` (the colors, incl. their contrast) and `MenuText` (mnemonic escaping).
 - **`TrayApplicationContext`, `SettingsForm`, `SettingsView` (WinForms/WPF)** — UI shells
   and event wiring. The *logic* they used to contain (the pairing loop) has been extracted
   into `BridgePairing` in Core and is tested there. What remains is presentation: menu
