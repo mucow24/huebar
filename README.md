@@ -13,25 +13,30 @@ sits in your notification area; click it to pick a **room** → **scene**.
   bridge's key is already stored. Credentials are saved to `%AppData%\HueBar\settings.json`.
 - **Rooms → scenes menu** — left- or right-click the tray icon to get a menu of the active
   bridge's rooms (and zones). Each room expands to its scenes; picking one activates it.
-- **Light/dark** — the settings window follows your Windows app-theme setting (Settings →
-  Personalization → Colors → *Choose your mode*), title bar included.
+- **Light/dark** — nothing to configure. The menu and settings window are WinUI 3, so they
+  follow your Windows app-theme setting, accent color and high-contrast mode automatically.
 
 ## Requirements
 
-- Windows 10/11
-- [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (or build/run with the SDK)
+- Windows 10 version 1809 (build 17763) or later; Windows 11 recommended
+- Two runtimes, both of which the installer below can satisfy:
+  - [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
+  - [Windows App Runtime 2.3](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads)
+    — required by WinUI 3. Unlike .NET, this is **not** delivered by Windows Update, so it
+    must be installed explicitly (or bundled; see [Publish](#publish-a-standalone-exe)).
 - A Philips Hue bridge on the same network
 
 ## Project layout
 
-| Project          | Target           | Purpose                                                        |
-|------------------|------------------|----------------------------------------------------------------|
-| `HueBar.Core`    | `net8.0`         | Hue v1 API client, models, settings, and the room/scene mapper |
-| `HueBar`         | `net8.0-windows` | WinForms tray app (icon, menu, settings pane)                  |
-| `HueBar.Tests`   | `net8.0`         | Dependency-free test runner for the mapping logic              |
+| Project          | Target                          | Purpose                                                        |
+|------------------|---------------------------------|----------------------------------------------------------------|
+| `HueBar.Core`    | `net10.0`                       | Hue v1 API client, models, settings, room/scene mapper, tray menu model |
+| `HueBar`         | `net10.0-windows10.0.19041.0`   | WinUI 3 shell: tray icon, `MenuFlyout`, settings window        |
+| `HueBar.Tests`   | `net10.0`                       | Dependency-free test runner for the logic in Core              |
 
-The API/mapping logic lives in `HueBar.Core` with **no** WinForms dependency, so it can be
-unit-tested headlessly.
+The API/mapping logic — and the tray menu's *shape* — live in `HueBar.Core` with **no**
+UI-toolkit dependency, so they can be unit-tested headlessly. The WinUI layer only projects
+that shape onto real system controls; it contains no drawing code and no styling.
 
 ## Build & run
 
@@ -59,20 +64,39 @@ passes. See [`TESTING.md`](TESTING.md) for the policy and what is (and isn't) te
 
 ## Publish a standalone .exe
 
-Framework-dependent (smaller; needs the .NET 8 Desktop Runtime installed):
+Framework-dependent — smaller, but the target machine needs **both** the .NET 10 Desktop
+Runtime and the Windows App Runtime installed. Without the latter the app exits at startup
+with a "this application requires the Windows App Runtime" dialog:
 
 ```powershell
-dotnet publish HueBar/HueBar.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet publish HueBar/HueBar.csproj -c Release -r win-x64 --self-contained false
 ```
 
-Self-contained (no runtime needed; larger):
+Fully self-contained — nothing to pre-install, at the cost of size. This is the option to
+use if you want to hand someone a folder and have it just run:
 
 ```powershell
-dotnet publish HueBar/HueBar.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+dotnet publish HueBar/HueBar.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true
 ```
 
-The `HueBar.exe` lands in `HueBar\bin\Release\net8.0-windows\win-x64\publish\`. Drop a
-shortcut to it in `shell:startup` to launch HueBar at login.
+Both `WindowsAppSDKSelfContained` **and** `--self-contained` are needed: the first bundles
+the Windows App Runtime, the second bundles .NET. Setting only one still leaves a
+prerequisite behind.
+
+> WinUI 3 does not support `PublishSingleFile`, so the output is a folder rather than a lone
+> `.exe`.
+
+Replace `win-x64` with `win-arm64` for Snapdragon machines; otherwise the app runs under
+emulation.
+
+The build lands in `HueBar\bin\Release\net10.0-windows10.0.19041.0\<rid>\publish\`. Drop a
+shortcut to `HueBar.exe` in `shell:startup` to launch HueBar at login.
+
+## Where's the icon?
+
+Windows 11 puts newly registered tray icons in the **hidden** overflow by default. Click the
+`^` chevron next to the clock and drag the lightbulb onto the taskbar to keep it visible.
+This is a per-user shell setting; no app can opt itself out of it.
 
 ## Notes on the Hue API
 

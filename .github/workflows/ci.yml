@@ -10,18 +10,20 @@ on:
 jobs:
   build-and-test:
     name: build-and-test
-    # The HueBar tray app targets net8.0-windows (WinForms/WPF), so the solution only
-    # builds on Windows. The tests themselves live in HueBar.Core (net8.0) and are OS-agnostic.
+    # The HueBar tray app is WinUI 3 (net10.0-windows10.0.19041.0), so the solution only
+    # builds on Windows. The tests themselves live in HueBar.Core (net10.0) and are OS-agnostic.
     runs-on: windows-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up .NET 8
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          # Must cover the newest TargetFramework in the solution; the SDK cannot build a
+          # framework newer than itself, and global.json pins the floor.
+          dotnet-version: '10.0.x'
 
       - name: Restore
         run: dotnet restore HueBar.sln
