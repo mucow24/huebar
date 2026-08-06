@@ -34,7 +34,14 @@ public sealed record TrayMenuLabel(string Text) : TrayMenuNode;
 public sealed record TrayMenuSeparator : TrayMenuNode;
 
 /// <summary>An entry that opens a submenu.</summary>
-public sealed record TrayMenuSubmenu(string Text, IReadOnlyList<TrayMenuNode> Items) : TrayMenuNode;
+/// <param name="Icon">Icon to show ahead of the text. Named rather than encoded so this stays free
+/// of font and path details — see <see cref="RoomIcon"/>. Never absent: an unclassified room falls
+/// back to <see cref="RoomIcon.LightGroup"/> rather than to nothing, so the icon column stays
+/// aligned down the whole menu.</param>
+public sealed record TrayMenuSubmenu(
+    string Text,
+    IReadOnlyList<TrayMenuNode> Items,
+    RoomIcon Icon) : TrayMenuNode;
 
 /// <summary>
 /// Builds the shape of the tray menu from the app's current state. This is pure data: no toolkit
@@ -97,6 +104,6 @@ public static class TrayMenuModel
         items.Add(new TrayMenuSeparator());
         items.Add(new TrayMenuItem("All off", TrayCommand.TurnRoomOff, room.Id));
 
-        return new TrayMenuSubmenu(room.Name, items);
+        return new TrayMenuSubmenu(room.Name, items, RoomIconMapper.ForRoom(room));
     }
 }
