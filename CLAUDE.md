@@ -21,6 +21,12 @@ a corner radius to make something "look like Windows" — stop. Use the built-in
 (`{StaticResource AccentButtonStyle}`, `{ThemeResource TextFillColorSecondaryBrush}`, …).
 Hand-drawn chrome is the specific failure mode this codebase has already paid for once.
 
+**Content is not chrome.** This rule is about *how things are drawn*, not about *what goes in
+them*. The room icons in `RoomIconGeometry` are vector artwork supplied to the system's own icon
+column — WinUI still owns the column's width, alignment, tint and the row it sits in. Supplying an
+icon, a label or a menu entry is ordinary work. Re-templating the row that holds it is not. Do not
+read the paragraph above as a reason to strip the icons out.
+
 ## Testing policy — read before changing logic
 
 This repo has an enforced testing policy: see [`TESTING.md`](TESTING.md). In short:

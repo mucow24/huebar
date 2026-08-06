@@ -7,10 +7,10 @@ application binary; HueBar ships no third-party asset files.
 
 ## Material Symbols
 
-Twelve room icons — `bed`, `bathtub`, `fork_spoon`, `chair`, `tv`, `kitchen`, `desk`, `wall_lamp`,
-`checkroom`, `garage`, `laundry` and `nest_cam_floodlight`, all in the Rounded style — are taken
-from Google's Material Symbols and inlined as vector path data in
-[`HueBar/RoomIconGeometry.cs`](HueBar/RoomIconGeometry.cs).
+Forty-one room icons, all in the Rounded style, are taken from Google's Material Symbols and
+inlined as vector path data in [`HueBar/RoomIconGeometry.cs`](HueBar/RoomIconGeometry.cs) — one per
+room class Hue documents, plus `light_group` for anything the bridge leaves unclassified. That file
+names the source icon above each path.
 
 - Project: <https://github.com/google/material-design-icons>
 - License: Apache License 2.0

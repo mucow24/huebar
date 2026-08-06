@@ -45,6 +45,7 @@ UI-toolkit dependency), so the whole suite runs headlessly on any OS.
 | `AppSettings` | unit | The bridge list + active-bridge pointer (add / re-pair / switch / forget), `IsConnected` via the active bridge, legacy single-bridge → list migration, JSON round-trip, and corrupt/missing-file recovery |
 | `BridgePairing` | unit | The retry-until-link-pressed / timeout / bridge-error loop, with an injected clock so it runs instantly |
 | `PairResult` / models | unit | Factory methods, `LinkButtonNotPressed`, `[JsonPropertyName]` wiring against real bridge JSON shapes |
+| `RoomIconMapper` | unit | The room-class → icon table: that every one of Hue's forty documented `class` values maps to an icon, that the table contains nothing Hue doesn't define (a typo'd key would match nothing while its class fell silently to the fallback), that all forty icons are distinct, case- and whitespace-tolerance, and that anything unclassified — every Zone, every unknown class — lands on `LightGroup` rather than on nothing |
 | `TrayMenuModel` | unit | The tray menu's *shape* in every state: the disconnected / no-rooms / rooms branches, a submenu per room with its scenes plus "All off", the ids each command carries, the "Exit is last" and "Settings always reachable" invariants, separator placement, and labels staying verbatim (a room called `Mum & Dad's` must not gain a second ampersand) |
 
 \* "integration" here = the client exercised end-to-end against a stubbed transport, not
@@ -66,6 +67,13 @@ raise a coverage number on code where the test would assert nothing meaningful:
   with one arm per node type and no decisions of its own; the decisions live in
   `TrayMenuModel`, which *is* tested. Note it throws on an unknown node type rather than
   silently dropping it, so a model change that outgrows this layer fails loudly.
+- **`RoomIconGeometry`** — vector path data plus one coordinate transform. The data is generated
+  verbatim from Google's SVGs rather than typed, so there is no transcription to assert; the
+  transform is geometry, and a unit test asserting the same arithmetic it performs would prove
+  nothing. It is verified instead by rendering every icon headlessly and checking the result is
+  in-bounds and the right way up — which is what caught that Material's grid has its origin at the
+  bottom. Note `For` throws on a `RoomIcon` with no artwork rather than returning null, so a member
+  added without a path fails loudly instead of leaving a hole in the icon column.
 - **`App` / `SettingsWindow` (WinUI)** — UI shells and event wiring. The *logic* they used to
   contain has been extracted into Core and is tested there: the pairing loop in
   `BridgePairing`, the menu's shape in `TrayMenuModel`. What remains is presentation and

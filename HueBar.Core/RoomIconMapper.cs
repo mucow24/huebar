@@ -1,98 +1,131 @@
-using System.Text.RegularExpressions;
-
 namespace HueBar.Core;
 
 /// <summary>
-/// An icon for a room, named rather than encoded. Core has no business knowing font codepoints —
-/// those belong to whichever font the UI layer actually ships, and pinning them here would put a
-/// rendering detail in the one project that is supposed to be testable without a renderer.
+/// An icon for a room, named rather than encoded. Core has no business knowing font codepoints or
+/// path data — those belong to whichever artwork the UI layer ships, and pinning them here would
+/// put a rendering detail in the one project that is supposed to be testable without a renderer.
 /// The names are Material Symbols icon names.
 /// </summary>
 public enum RoomIcon
 {
     Bed,
+    SingleBed,
+    Crib,
+    Hotel,
     Bathtub,
-    ForkSpoon,
+    Wc,
     Chair,
+    LocalBar,
+    SportsBar,
     Tv,
-    Kitchen,
-    Desk,
+    SportsEsports,
+    MenuBook,
+    MusicNote,
+    DesktopWindows,
+    Palette,
+    Work,
+    Skillet,
+    ForkSpoon,
+    OutdoorGrill,
     WallLamp,
+    Floor,
+    South,
+    North,
+    VerticalAlignTop,
+    Roofing,
+    DoorFront,
+    GarageDoor,
+    GarageDoorOpen,
+    DirectionsCar,
+    LocalFlorist,
+    Deck,
+    Balcony,
+    Light,
+    Pool,
     Checkroom,
-    Garage,
-    Laundry,
-    NestCamFloodlight,
+    Package2,
+    LocalLaundryService,
+    Exercise,
+    Cottage,
+    Lightbulb,
+
+    /// <summary>Shown for anything the bridge does not classify — every Zone, and any Room whose
+    /// class is missing or not one Hue documents.</summary>
+    LightGroup,
 }
 
 /// <summary>
-/// Picks an icon for a room from its name.
+/// Picks an icon for a room from the <c>class</c> the bridge reports for it.
 ///
-/// The bridge does not tell us what a room *is* in any form we use here, so this matches the
-/// user's own naming: "Master Bedroom" gets a bed, "Upstairs Bathroom" gets a bath. Matching is
-/// case-insensitive and substring-based, so it survives the qualifiers people actually put in
-/// room names. Rules are regexes, so a keyword short enough to hide inside an unrelated word can
-/// defend itself with <c>\b</c> — see "Den" below.
+/// <para>This is deliberately not a guess at the room's name. Hue's v1 groups API gives each Room
+/// a <c>class</c> drawn from a closed, documented set of forty values, which is exact, survives
+/// the user renaming "Bedroom" to "Mike's cave", and works regardless of the language the room was
+/// named in. Matching names would be all three of approximate, brittle and English-only.</para>
 ///
-/// <para><b>Order is significant.</b> The first rule that matches wins, so the table below is a
-/// priority list, not a set. Rooms whose names contain two keywords ("Kitchen &amp; Dining") get
-/// the earlier one; that is deliberate and not worth agonising over, since either icon is
-/// defensible.</para>
+/// <para>Zones carry no class in v1, so they fall to <see cref="RoomIcon.LightGroup"/> — as does
+/// any Room whose class is absent or unrecognised. There is no null case: every entry in the menu
+/// gets an icon, and an unfamiliar class degrades to something honest rather than to nothing.</para>
 /// </summary>
 public static class RoomIconMapper
 {
-    // Compiled once: BuildRooms runs on every refresh, and a room list is walked in full each time.
-    private static readonly (Regex Pattern, RoomIcon Icon)[] Rules =
+    // Keyed by Hue's exact documented class strings. Case-insensitive because the bridge's
+    // capitalisation is not worth trusting to the letter across firmware revisions.
+    private static readonly Dictionary<string, RoomIcon> ByClass = new(StringComparer.OrdinalIgnoreCase)
     {
-        // ---- Overriding rules -------------------------------------------------------------
-        // These three win wherever they appear, because what they name is what the room *is*,
-        // whatever else the name mentions. A laundry closet is a closet, not a laundry; an
-        // outdoor bath is a bath, not a patio. Their order relative to each other matters for
-        // exactly that reason: "Outdoor bath" has to reach the bath rule first.
-        (Rule("Closet"),   RoomIcon.Checkroom),
-
-        // "Bath", not "Bathroom": it still catches every bathroom, and it additionally catches
-        // the ensuites and outdoor baths that never spell the longer word.
-        (Rule("Bath"),     RoomIcon.Bathtub),
-
-        (Rule("Outdoor"),  RoomIcon.NestCamFloodlight),
-
-        // ---- Everything else --------------------------------------------------------------
-        // These keywords do not realistically co-occur, so their relative order decides little.
-        (Rule("Bedroom"),  RoomIcon.Bed),
-        (Rule("Dining"),   RoomIcon.ForkSpoon),
-        (Rule("Living"),   RoomIcon.Chair),
-        (Rule("Family"),   RoomIcon.Chair),
-
-        // Word-bounded, unlike every other rule. "Den" is three letters and sits inside "Garden",
-        // which Hue ships as a stock room class, so a plain substring match hands gardens a
-        // television. The boundaries are cheap here because nobody writes "Den" joined to another
-        // word; they would be actively wrong on, say, "Bedroom2", which is why the rest stay loose.
-        (Rule(@"\bDen\b"), RoomIcon.Tv),
-
-        (Rule("Kitchen"),  RoomIcon.Kitchen),
-        (Rule("Office"),   RoomIcon.Desk),
-        (Rule("Hall"),     RoomIcon.WallLamp),
-        (Rule("Garage"),   RoomIcon.Garage),
-        (Rule("Laundry"),  RoomIcon.Laundry),
-        (Rule("Basement"), RoomIcon.Tv),
+        ["Living room"]  = RoomIcon.Chair,
+        ["Kitchen"]      = RoomIcon.Skillet,
+        ["Dining"]       = RoomIcon.ForkSpoon,
+        ["Bedroom"]      = RoomIcon.Bed,
+        ["Kids bedroom"] = RoomIcon.SingleBed,
+        ["Bathroom"]     = RoomIcon.Bathtub,
+        ["Nursery"]      = RoomIcon.Crib,
+        ["Recreation"]   = RoomIcon.SportsEsports,
+        ["Office"]       = RoomIcon.Work,
+        ["Gym"]          = RoomIcon.Exercise,
+        ["Hallway"]      = RoomIcon.WallLamp,
+        ["Toilet"]       = RoomIcon.Wc,
+        ["Front door"]   = RoomIcon.DoorFront,
+        ["Garage"]       = RoomIcon.GarageDoor,
+        ["Terrace"]      = RoomIcon.Deck,
+        ["Garden"]       = RoomIcon.LocalFlorist,
+        ["Driveway"]     = RoomIcon.DirectionsCar,
+        ["Carport"]      = RoomIcon.GarageDoorOpen,
+        ["Other"]        = RoomIcon.Lightbulb,
+        ["Home"]         = RoomIcon.Cottage,
+        ["Downstairs"]   = RoomIcon.South,
+        ["Upstairs"]     = RoomIcon.North,
+        ["Top floor"]    = RoomIcon.VerticalAlignTop,
+        ["Attic"]        = RoomIcon.Roofing,
+        ["Guest room"]   = RoomIcon.Hotel,
+        ["Staircase"]    = RoomIcon.Floor,
+        ["Lounge"]       = RoomIcon.LocalBar,
+        ["Man cave"]     = RoomIcon.SportsBar,
+        ["Computer"]     = RoomIcon.DesktopWindows,
+        ["Studio"]       = RoomIcon.Palette,
+        ["Music"]        = RoomIcon.MusicNote,
+        ["TV"]           = RoomIcon.Tv,
+        ["Reading"]      = RoomIcon.MenuBook,
+        ["Closet"]       = RoomIcon.Checkroom,
+        ["Storage"]      = RoomIcon.Package2,
+        ["Laundry room"] = RoomIcon.LocalLaundryService,
+        ["Balcony"]      = RoomIcon.Balcony,
+        ["Porch"]        = RoomIcon.Light,
+        ["Barbecue"]     = RoomIcon.OutdoorGrill,
+        ["Pool"]         = RoomIcon.Pool,
     };
 
-    private static Regex Rule(string keyword) =>
-        new(keyword, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    /// <summary>Every class this maps, for tests that need to assert the table is complete.</summary>
+    public static IReadOnlyCollection<string> KnownClasses => ByClass.Keys;
 
     /// <summary>
-    /// The icon for <paramref name="roomName"/>, or <c>null</c> when nothing matches — a room the
-    /// table has no opinion about gets no icon rather than a wrong one.
+    /// The icon for a Hue room <c>class</c>. Never null: anything unrecognised, empty or absent
+    /// gets <see cref="RoomIcon.LightGroup"/>.
     /// </summary>
-    public static RoomIcon? ForRoomName(string? roomName)
-    {
-        if (string.IsNullOrWhiteSpace(roomName))
-            return null;
+    public static RoomIcon ForClass(string? hueClass) =>
+        hueClass is not null && ByClass.TryGetValue(hueClass.Trim(), out var icon)
+            ? icon
+            : RoomIcon.LightGroup;
 
-        foreach (var (pattern, icon) in Rules)
-            if (pattern.IsMatch(roomName))
-                return icon;
-
-        return null;
-    }
+    /// <summary>The icon for a room, from the class the bridge reported for it.</summary>
+    public static RoomIcon ForRoom(Room room) => ForClass(room.Class);
 }

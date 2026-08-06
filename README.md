@@ -13,6 +13,11 @@ sits in your notification area; click it to pick a **room** → **scene**.
   bridge's key is already stored. Credentials are saved to `%AppData%\HueBar\settings.json`.
 - **Rooms → scenes menu** — left- or right-click the tray icon to get a menu of the active
   bridge's rooms (and zones). Each room expands to its scenes; picking one activates it.
+- **Room icons** — each room carries an icon matched to the *class* your bridge reports for it
+  (Bedroom, Kitchen, Garden…), so renaming a room in the Hue app never changes its icon and
+  non-English names work exactly as well. Zones get a generic light-group icon. The artwork is
+  Google's Material Symbols, compiled into the app rather than shipped as a font — see
+  [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **Light/dark** — nothing to configure. The menu and settings window are WinUI 3, so they
   follow your Windows app-theme setting, accent color and high-contrast mode automatically.
 

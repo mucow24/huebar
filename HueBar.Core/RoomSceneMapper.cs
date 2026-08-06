@@ -5,6 +5,13 @@ public sealed class Room
 {
     public required string Id { get; init; }
     public required string Name { get; init; }
+
+    /// <summary>The bridge's own classification of the room, from one of the forty values Hue
+    /// documents for a group's <c>class</c> ("Bedroom", "Laundry room", …). Null for Zones, which
+    /// carry no class in the v1 API, and for anything the bridge omits it on. This is what decides
+    /// the room's icon — see <see cref="RoomIconMapper"/>.</summary>
+    public string? Class { get; init; }
+
     public List<SceneRef> Scenes { get; } = new();
 }
 
@@ -37,7 +44,8 @@ public static class RoomSceneMapper
             if (!isRoom && !(includeZones && isZone))
                 continue;
 
-            var room = new Room { Id = groupId, Name = group.Name };
+            // group.Class is null on Zones, which is exactly what the icon mapper wants to see.
+            var room = new Room { Id = groupId, Name = group.Name, Class = group.Class };
 
             // A scene belongs to this room when it is a GroupScene whose "group" is this group id.
             foreach (var (sceneId, scene) in scenes)

@@ -4,9 +4,14 @@ namespace HueBar.Tests;
 
 public class TrayMenuModelTests
 {
-    private static Room RoomWith(string id, string name, params (string Id, string Name)[] scenes)
+    /// <summary>A room the bridge did not classify — i.e. a Zone, or a Room with no class.</summary>
+    private static Room RoomWith(string id, string name, params (string Id, string Name)[] scenes) =>
+        ClassedRoom(id, name, null, scenes);
+
+    private static Room ClassedRoom(
+        string id, string name, string? hueClass, params (string Id, string Name)[] scenes)
     {
-        var room = new Room { Id = id, Name = name };
+        var room = new Room { Id = id, Name = name, Class = hueClass };
         foreach (var (sceneId, sceneName) in scenes)
             room.Scenes.Add(new SceneRef { Id = sceneId, Name = sceneName });
         return room;
@@ -14,8 +19,8 @@ public class TrayMenuModelTests
 
     private static List<Room> SampleRooms() => new()
     {
-        RoomWith("1", "Living Room", ("sA", "Bright"), ("sB", "Relax")),
-        RoomWith("2", "Kitchen", ("sC", "Cooking")),
+        ClassedRoom("1", "Living Room", "Living room", ("sA", "Bright"), ("sB", "Relax")),
+        ClassedRoom("2", "Kitchen", "Kitchen", ("sC", "Cooking")),
     };
 
     private static IEnumerable<string> LabelsOf(IEnumerable<TrayMenuNode> nodes) =>
@@ -31,23 +36,25 @@ public class TrayMenuModelTests
     // ---- Icons ----------------------------------------------------------------
 
     [Fact]
-    public void Room_submenus_carry_the_icon_for_their_name()
+    public void Room_submenus_carry_the_icon_for_their_class()
     {
         var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
 
         var submenus = nodes.OfType<TrayMenuSubmenu>().ToDictionary(s => s.Text, s => s.Icon);
         Assert.Equal(RoomIcon.Chair, submenus["Living Room"]);
-        Assert.Equal(RoomIcon.Kitchen, submenus["Kitchen"]);
+        Assert.Equal(RoomIcon.Skillet, submenus["Kitchen"]);
     }
 
     [Fact]
-    public void A_room_the_mapper_has_no_opinion_about_gets_no_icon()
+    public void An_unclassified_room_falls_back_to_the_light_group()
     {
+        // Named "Attic", which is a Hue class — but the bridge did not say so, and the name is not
+        // consulted. Every zone lands here too, so the icon column stays filled all the way down.
         var rooms = new List<Room> { RoomWith("9", "Attic") };
 
         var nodes = TrayMenuModel.Build(isConnected: true, rooms);
 
-        Assert.Null(Assert.Single(nodes.OfType<TrayMenuSubmenu>()).Icon);
+        Assert.Equal(RoomIcon.LightGroup, Assert.Single(nodes.OfType<TrayMenuSubmenu>()).Icon);
     }
 
     // ---- Disconnected ---------------------------------------------------------
