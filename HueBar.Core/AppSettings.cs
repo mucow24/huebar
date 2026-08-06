@@ -113,13 +113,10 @@ public sealed class AppSettings
 
     private static string SettingsPath => Path.Combine(SettingsDirectory, "settings.json");
 
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        WriteIndented = true,
-        // Keeps the migrated (now-null) legacy fields — and any null Name/ActiveBridgeId — out of
-        // the file, so what we write is the clean multi-bridge shape.
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
+    // Serialization options (indented output, and dropping the migrated legacy fields plus any
+    // null Name/ActiveBridgeId so what we write is the clean multi-bridge shape) live on
+    // AppSettingsJsonContext — source generation bakes them in, so they cannot drift from the
+    // types they apply to.
 
     public static AppSettings Load() => Load(SettingsPath);
 
@@ -137,7 +134,7 @@ public sealed class AppSettings
             if (!File.Exists(path))
                 return new AppSettings();
             var json = File.ReadAllText(path);
-            var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+            var settings = JsonSerializer.Deserialize(json, AppSettingsJsonContext.Default.AppSettings) ?? new AppSettings();
             settings.Migrate();
             return settings;
         }
@@ -156,7 +153,7 @@ public sealed class AppSettings
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
-        var json = JsonSerializer.Serialize(this, SerializerOptions);
+        var json = JsonSerializer.Serialize(this, AppSettingsJsonContext.Default.AppSettings);
         File.WriteAllText(path, json);
     }
 

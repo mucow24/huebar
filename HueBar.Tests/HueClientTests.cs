@@ -70,6 +70,7 @@ public class HueClientTests
         Assert.Equal("https://10.0.0.5/api", req.Uri.ToString());
         using var doc = JsonDocument.Parse(req.Body);
         Assert.Equal("huebar#windows", doc.RootElement.GetProperty("devicetype").GetString());
+        Assert.Single(doc.RootElement.EnumerateObject());
     }
 
     [Fact]
@@ -227,6 +228,8 @@ public class HueClientTests
         Assert.Equal("https://10.0.0.5/api/USERKEY/groups/1/action", req.Uri.ToString());
         using var doc = JsonDocument.Parse(req.Body);
         Assert.Equal("sX", doc.RootElement.GetProperty("scene").GetString());
+        // The bridge wants a single-key action object; a stray "on": null must not ride along.
+        Assert.Single(doc.RootElement.EnumerateObject());
     }
 
     [Fact]
@@ -244,6 +247,7 @@ public class HueClientTests
         Assert.Equal("https://10.0.0.5/api/USERKEY/groups/1/action", req.Uri.ToString());
         using var doc = JsonDocument.Parse(req.Body);
         Assert.False(doc.RootElement.GetProperty("on").GetBoolean());
+        Assert.Single(doc.RootElement.EnumerateObject());
     }
 
     [Fact]

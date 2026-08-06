@@ -27,6 +27,24 @@ column — WinUI still owns the column's width, alignment, tint and the row it s
 icon, a label or a menu entry is ordinary work. Re-templating the row that holds it is not. Do not
 read the paragraph above as a reason to strip the icons out.
 
+## JSON in Core is source-generated, never reflected
+
+Every `System.Text.Json` call in `HueBar.Core` goes through the generated contexts in
+[`JsonContexts.cs`](HueBar.Core/JsonContexts.cs) — `HueJsonContext` for bridge wire types,
+`AppSettingsJsonContext` for `settings.json`. Do **not** reach for `JsonSerializer.Deserialize<T>(json)`
+or `Serialize(obj)`; add a `[JsonSerializable]` entry and use the `JsonTypeInfo` overload.
+
+**Why:** reflection-based serialization cannot survive trimming. The trimmer can't see that a
+model's properties are only reached by reflection, so it strips them and deserialization returns
+objects with null fields — nothing throws, the app just stops seeing bridges, rooms and scenes.
+`HueBar.Core` sets `<IsTrimmable>true</IsTrimmable>` so a reflecting call fails the ordinary build
+with `IL2026`. Fix the call; don't suppress the warning.
+
+Two consequences worth knowing: the serializer options live on the context attributes (not in a
+`JsonSerializerOptions` field), and no naming policy is set on purpose — existing `settings.json`
+files use the property names verbatim, so a camelCase policy would silently stop reading every
+file already on disk.
+
 ## Testing policy — read before changing logic
 
 This repo has an enforced testing policy: see [`TESTING.md`](TESTING.md). In short:

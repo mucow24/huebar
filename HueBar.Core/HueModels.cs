@@ -53,6 +53,26 @@ public sealed class HueError
     [JsonPropertyName("description")] public string? Description { get; set; }
 }
 
+/// <summary>Body of <c>POST /api</c> during pairing: <c>{"devicetype":"huebar#windows"}</c>.</summary>
+public sealed class HuePairRequest
+{
+    [JsonPropertyName("devicetype")] public string DeviceType { get; set; } = "";
+}
+
+/// <summary>
+/// Body of <c>PUT /groups/&lt;id&gt;/action</c>. Callers set exactly one field —
+/// <c>{"scene":"..."}</c> to recall a scene, <c>{"on":false}</c> to turn a room off — and the
+/// unset one is omitted, so the bridge receives the single-key object it expects. The type
+/// itself does not enforce that: setting both yields a two-key object and setting neither
+/// yields <c>{}</c>, so <see cref="HueClient"/> is where the one-field rule lives.
+/// (These were anonymous types before; source-generated serialization needs a named shape.)
+/// </summary>
+public sealed class HueGroupAction
+{
+    [JsonPropertyName("scene")] public string? Scene { get; set; }
+    [JsonPropertyName("on")] public bool? On { get; set; }
+}
+
 /// <summary>Raised when the bridge returns an error array (e.g. unauthorized user) where an object was expected.</summary>
 public sealed class HueApiException : Exception
 {
