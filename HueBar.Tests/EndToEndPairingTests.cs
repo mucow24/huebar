@@ -165,6 +165,43 @@ public class EndToEndPairingTests
     }
 
     [Fact]
+    public async Task A_bridge_issued_through_an_intermediate_connects_over_a_real_handshake()
+    {
+        // Proves the outcome — a bridge issued through an intermediate is reachable — but not the
+        // mechanism. Windows caches intermediates it sees during a handshake, so the freshly built
+        // chain can find one in the OS store whether or not it was passed in; removing the threading
+        // in BridgeHttp does not make this fail. That cache is exactly why the threading exists: it
+        // turns "works if the platform happened to keep a copy" into something deterministic and
+        // portable. BridgeCertificateValidatorTests covers the mechanism directly, on certificates
+        // no handshake has ever seen.
+        using var root = HueRoot();
+        using var intermediate = TestCertificates.CreateIntermediate(root, "Hue Issuing CA 01");
+        await using var bridge = FakeBridge.Start(intermediate, BridgeId, intermediate);
+        var (client, trust) = ClientTrusting(root);
+        trust.Pin(bridge.Address, BridgeId);
+
+        var groups = await client.GetGroupsAsync(bridge.Address, "KEY");
+
+        Assert.Equal("Lounge", groups["1"].Name);
+    }
+
+    [Fact]
+    public async Task An_intermediate_chain_to_an_untrusted_root_is_still_refused()
+    {
+        // Sending a full chain must not become a way to supply your own trust. The path still has
+        // to end at an anchor the client was configured with.
+        using var realRoot = HueRoot();
+        using var attackerRoot = TestCertificates.CreateEcRoot("root-bridge");
+        using var attackerIntermediate = TestCertificates.CreateIntermediate(attackerRoot, "Hue Issuing CA 01");
+        await using var bridge = FakeBridge.Start(
+            attackerIntermediate, BridgeId, attackerIntermediate, attackerRoot);
+        var (client, trust) = ClientTrusting(realRoot);
+        trust.Pin(bridge.Address, BridgeId);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => client.GetGroupsAsync(bridge.Address, "KEY"));
+    }
+
+    [Fact]
     public async Task An_unpaired_address_is_refused_outright()
     {
         // No pin and no first-use window: the certificate is judged by ordinary public-CA rules,

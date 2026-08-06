@@ -81,6 +81,26 @@ internal static class TestCertificates
     }
 
     /// <summary>
+    /// A subordinate CA under <paramref name="issuer"/>, able to issue leaves of its own. Signify
+    /// does not currently use one — bridges are signed directly by the root — which is precisely why
+    /// it is worth having a test that says what happens if they start.
+    /// </summary>
+    public static X509Certificate2 CreateIntermediate(X509Certificate2 issuer, string commonName)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest($"CN={commonName}", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        request.CertificateExtensions.Add(
+            new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+
+        var serial = new byte[8];
+        RandomNumberGenerator.Fill(serial);
+
+        var certificate = request.Create(issuer, NotBefore, NotAfter, serial);
+        return certificate.CopyWithPrivateKey(key);
+    }
+
+    /// <summary>
     /// A leaf shaped exactly like a real bridge's: elliptic-curve key, full
     /// <c>C=NL, O=Philips Hue, CN=&lt;bridge id&gt;</c> subject, issued by <paramref name="issuer"/>.
     /// </summary>

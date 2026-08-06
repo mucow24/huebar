@@ -208,7 +208,20 @@ purely on where its id came from.
 opens a short first-contact window on that one address where (1) still applies but (2) is deferred:
 a genuine bridge is required, but not a specific one — the user picked which by typing the address.
 After pairing, the certificate's name and `/config`'s `bridgeid` are compared, and pairing is
-refused if they disagree. Self-issued certificates are never accepted at first contact.
+refused if they disagree. Self-signed certificates are never accepted at first contact.
+
+What first contact does **not** defend against: an on-path attacker who owns a genuine Hue bridge.
+Their certificate chains to Signify's root and their `bridgeid` agrees with it, because both claims
+come from real hardware they hold — so both checks pass. This is inherent to having no id to pin
+against the first time you meet an address, and it is bounded by the user typing that address on
+their own network. It ends the moment pairing completes: from then on the id is pinned, and the
+same attacker is refused. Closing it entirely would mean having the user type the bridge id printed
+on the device and requiring the certificate to match, which is not currently implemented.
+
+Bridge certificates are issued directly by the root today, so the chain is two elements. Any
+certificates a bridge sends alongside its leaf are still passed to the chain builder as path
+candidates, so issuance through an intermediate would keep working rather than failing everywhere
+at once. They confer no trust of their own — the path must still end at one of the roots above.
 
 Pins and the saved bridge list are moved together through `BridgeDirectory`, so forgetting a bridge
 cannot leave its identity guarding an address that a replacement bridge later occupies.

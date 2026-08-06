@@ -63,7 +63,12 @@ public sealed class BridgeCertificateValidator
     /// <c>/config</c> reports them in upper case, so a case-sensitive comparison would reject a
     /// bridge purely on which endpoint the id came from. Blank means the id is not yet known (first
     /// contact, before pairing), which no certificate can satisfy.</param>
-    public BridgeTrust Evaluate(X509Certificate2 certificate, string? expectedBridgeId)
+    /// <param name="intermediates">Any certificates the server offered alongside its leaf. See
+    /// <see cref="ChainsToAnAnchor"/> for why these matter.</param>
+    public BridgeTrust Evaluate(
+        X509Certificate2 certificate,
+        string? expectedBridgeId,
+        IEnumerable<X509Certificate2>? intermediates = null)
     {
         if (string.IsNullOrWhiteSpace(expectedBridgeId))
             return BridgeTrust.WrongBridge;
@@ -75,12 +80,31 @@ public sealed class BridgeCertificateValidator
         if (!string.Equals(presentedName, expectedBridgeId, StringComparison.OrdinalIgnoreCase))
             return BridgeTrust.WrongBridge;
 
-        return _trustAnchors.Length > 0 && ChainsToAnAnchor(certificate)
+        return _trustAnchors.Length > 0 && ChainsToAnAnchor(certificate, intermediates)
             ? BridgeTrust.Trusted
             : BridgeTrust.Untrusted;
     }
 
-    private bool ChainsToAnAnchor(X509Certificate2 certificate)
+    /// <param name="intermediates">
+    /// Certificates the server sent along with its leaf, offered to the chain builder as path
+    /// candidates.
+    ///
+    /// <para>Today's bridges are issued directly by <c>root-bridge</c> — a two-element chain, leaf
+    /// to root, confirmed against real hardware — so this is empty in practice and the build
+    /// succeeds without it. It exists so that stops being an assumption. This method builds its own
+    /// chain rather than trusting the platform's, which means nothing else supplies the middle of a
+    /// path: were Signify ever to issue bridge certificates through an intermediate, every
+    /// connection would fail with <c>PartialChain</c> at once, with nothing in the error pointing at
+    /// why. That is the same silent-and-total failure shape the rest of this class exists to avoid.</para>
+    ///
+    /// <para>Passing them is safe. <see cref="X509ChainPolicy.ExtraStore"/> only offers candidates
+    /// for building a path; <see cref="X509ChainTrustMode.CustomRootTrust"/> still requires the path
+    /// to terminate at one of <see cref="_trustAnchors"/>. A certificate an attacker adds here has
+    /// to be genuinely signed by a Signify root to help them, at which point it is not theirs.</para>
+    /// </param>
+    private bool ChainsToAnAnchor(
+        X509Certificate2 certificate,
+        IEnumerable<X509Certificate2>? intermediates)
     {
         using var chain = new X509Chain();
 
@@ -93,6 +117,10 @@ public sealed class BridgeCertificateValidator
         // considered acceptable, so "chains to any of them" is what a single Build already answers.
         foreach (var anchor in _trustAnchors)
             chain.ChainPolicy.CustomTrustStore.Add(anchor);
+
+        if (intermediates is not null)
+            foreach (var intermediate in intermediates)
+                chain.ChainPolicy.ExtraStore.Add(intermediate);
 
         // Bridge certificates carry no reachable CRL or OCSP endpoint, and a bridge is commonly
         // used while the internet is down. Revocation checking would fail open or hang; neither is
@@ -115,9 +143,11 @@ public sealed class BridgeCertificateValidator
     /// bridge holding a Signify-issued certificate, not merely something willing to claim it. What
     /// remains unproven is *which* bridge, and the user answered that by typing the address.</para>
     /// </summary>
-    public string? IdentifyGenuineBridge(X509Certificate2 certificate)
+    public string? IdentifyGenuineBridge(
+        X509Certificate2 certificate,
+        IEnumerable<X509Certificate2>? intermediates = null)
     {
-        if (_trustAnchors.Length == 0 || !ChainsToAnAnchor(certificate))
+        if (_trustAnchors.Length == 0 || !ChainsToAnAnchor(certificate, intermediates))
             return null;
 
         var presentedName = certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: false);

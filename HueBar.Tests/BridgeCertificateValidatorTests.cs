@@ -156,6 +156,69 @@ public class BridgeCertificateValidatorTests
         Assert.Equal(BridgeTrust.WrongBridge, validator.Evaluate(leaf, "Philips Hue"));
     }
 
+    // ---- Issuance through an intermediate ------------------------------------
+    //
+    // Signify issue bridge certificates directly from the root today, confirmed against real
+    // hardware. These exist so that stays a fact about the current fleet rather than a requirement
+    // this code silently imposes: the validator builds its own chain, so if it is not handed the
+    // middle of a longer path it cannot construct one, and every bridge would fail at once.
+
+    [Fact]
+    public void A_leaf_issued_through_an_intermediate_is_trusted_when_the_intermediate_is_offered()
+    {
+        using var root = TestCertificates.CreateEcRoot("root-bridge");
+        using var intermediate = TestCertificates.CreateIntermediate(root, "Hue Issuing CA 01");
+        using var leaf = TestCertificates.CreateBridgeLeaf(intermediate, BridgeId);
+        var validator = new BridgeCertificateValidator([root], verificationTimeUtc: Now);
+
+        Assert.Equal(
+            BridgeTrust.Trusted,
+            validator.Evaluate(leaf, BridgeId, intermediates: [intermediate]));
+    }
+
+    [Fact]
+    public void The_same_leaf_is_untrusted_when_the_intermediate_is_withheld()
+    {
+        // Documents the failure the parameter removes: the chain builder has no way to reach the
+        // root, so this is an unactionable outage rather than a security decision. If this test ever
+        // starts passing as Trusted, the chain is being completed from somewhere unintended.
+        using var root = TestCertificates.CreateEcRoot("root-bridge");
+        using var intermediate = TestCertificates.CreateIntermediate(root, "Hue Issuing CA 01");
+        using var leaf = TestCertificates.CreateBridgeLeaf(intermediate, BridgeId);
+        var validator = new BridgeCertificateValidator([root], verificationTimeUtc: Now);
+
+        Assert.Equal(BridgeTrust.Untrusted, validator.Evaluate(leaf, BridgeId));
+    }
+
+    [Fact]
+    public void An_offered_intermediate_from_an_untrusted_root_does_not_confer_trust()
+    {
+        // The security property that makes offering intermediates safe: ExtraStore supplies path
+        // candidates, it does not grant trust. The path still has to terminate at a configured
+        // anchor, so an attacker handing over their own chain gains nothing.
+        using var trustedRoot = TestCertificates.CreateEcRoot("root-bridge");
+        using var attackerRoot = TestCertificates.CreateEcRoot("root-bridge");
+        using var attackerIntermediate = TestCertificates.CreateIntermediate(attackerRoot, "Hue Issuing CA 01");
+        using var leaf = TestCertificates.CreateBridgeLeaf(attackerIntermediate, BridgeId);
+        var validator = new BridgeCertificateValidator([trustedRoot], verificationTimeUtc: Now);
+
+        Assert.Equal(
+            BridgeTrust.Untrusted,
+            validator.Evaluate(leaf, BridgeId, intermediates: [attackerIntermediate, attackerRoot]));
+    }
+
+    [Fact]
+    public void First_contact_identifies_a_bridge_issued_through_an_intermediate()
+    {
+        using var root = TestCertificates.CreateEcRoot("root-bridge");
+        using var intermediate = TestCertificates.CreateIntermediate(root, "Hue Issuing CA 01");
+        using var leaf = TestCertificates.CreateBridgeLeaf(intermediate, BridgeId);
+        var validator = new BridgeCertificateValidator([root], verificationTimeUtc: Now);
+
+        Assert.Equal(BridgeId, validator.IdentifyGenuineBridge(leaf, intermediates: [intermediate]));
+        Assert.Null(validator.IdentifyGenuineBridge(leaf));
+    }
+
     // ---- The two-root bundle -------------------------------------------------
 
     [Fact]

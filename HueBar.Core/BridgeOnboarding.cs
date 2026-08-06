@@ -36,6 +36,13 @@ public sealed record BridgeOnboardingReport(
 /// invariant — the relaxed trust state it opens must be closed on every path out, including the
 /// ones nobody thinks about. Left as UI glue it would be reproduced by tests rather than run by
 /// them, and a divergence between the two would look exactly like passing.</para>
+///
+/// <para>The residual risk, stated plainly: an on-path attacker who owns a genuine Hue bridge
+/// passes both checks. Their certificate really is Signify-issued and their <c>/config</c> really
+/// does agree with it, because both answers come from hardware they hold. Nothing here can
+/// distinguish that from the intended bridge, because on first contact there is no id to pin
+/// against — that is what first contact means. It is bounded by the user having typed the address
+/// on their own network, and it ends when pairing does: the id is pinned from then on.</para>
 /// </summary>
 public static class BridgeOnboarding
 {

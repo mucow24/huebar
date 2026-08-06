@@ -20,6 +20,7 @@ internal sealed class FakeBridge : IAsyncDisposable
 {
     private readonly TcpListener _listener;
     private readonly X509Certificate2 _certificate;
+    private readonly SslStreamCertificateContext _certificateContext;
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _serving;
 
@@ -42,18 +43,35 @@ internal sealed class FakeBridge : IAsyncDisposable
     /// <summary>Every request path this bridge was asked for, in order.</summary>
     public List<string> Requests { get; } = new();
 
-    private FakeBridge(TcpListener listener, int port, X509Certificate2 certificate, string certificateId)
+    private FakeBridge(
+        TcpListener listener,
+        int port,
+        X509Certificate2 certificate,
+        X509Certificate2[] intermediates,
+        string certificateId)
     {
         _listener = listener;
         Port = port;
         _certificate = certificate;
         ReportedBridgeId = certificateId;
+
+        // A certificate context is what makes the server send its intermediates alongside the leaf,
+        // exactly as a real TLS server does. With none supplied this is just the leaf, matching how
+        // today's bridges present themselves.
+        _certificateContext = SslStreamCertificateContext.Create(
+            certificate, new X509Certificate2Collection(intermediates), offline: true);
+
         _serving = ServeAsync(_stopping.Token);
     }
 
     /// <param name="issuer">The CA whose signature the client will be checking for.</param>
     /// <param name="bridgeId">The id the bridge's certificate names itself with.</param>
-    public static FakeBridge Start(X509Certificate2 issuer, string bridgeId)
+    /// <param name="intermediates">Certificates to send alongside the leaf. Empty for a bridge
+    /// issued directly by a root, which is what real hardware does today.</param>
+    public static FakeBridge Start(
+        X509Certificate2 issuer,
+        string bridgeId,
+        params X509Certificate2[] intermediates)
     {
         // Round-trip through PKCS#12: a certificate straight from CertificateRequest carries an
         // ephemeral key that Windows' TLS stack refuses to serve with.
@@ -63,7 +81,8 @@ internal sealed class FakeBridge : IAsyncDisposable
 
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        return new FakeBridge(listener, ((IPEndPoint)listener.LocalEndpoint).Port, usable, bridgeId);
+        return new FakeBridge(
+            listener, ((IPEndPoint)listener.LocalEndpoint).Port, usable, intermediates, bridgeId);
     }
 
     private async Task ServeAsync(CancellationToken ct)
@@ -95,7 +114,14 @@ internal sealed class FakeBridge : IAsyncDisposable
             try
             {
                 await using var tls = new SslStream(connection.GetStream(), leaveInnerStreamOpen: false);
-                await tls.AuthenticateAsServerAsync(_certificate, false, checkCertificateRevocation: false);
+                await tls.AuthenticateAsServerAsync(
+                    new SslServerAuthenticationOptions
+                    {
+                        ServerCertificateContext = _certificateContext,
+                        ClientCertificateRequired = false,
+                        CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    },
+                    ct);
 
                 var buffer = new byte[8192];
                 int read = await tls.ReadAsync(buffer, ct);

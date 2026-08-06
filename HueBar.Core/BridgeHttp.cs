@@ -64,7 +64,16 @@ public sealed class BridgeTrustRegistry
         _observed.TryRemove(key, out _);
     }
 
-    public void EndFirstUse(string host) => _firstUse.TryRemove(Normalize(host), out _);
+    public void EndFirstUse(string host)
+    {
+        var key = Normalize(host);
+        _firstUse.TryRemove(key, out _);
+
+        // The observed name is scratch space for the caller to reconcile against /config while the
+        // window is open. Clearing it here as well as in BeginFirstUse keeps it from outliving the
+        // only state in which reading it means anything.
+        _observed.TryRemove(key, out _);
+    }
 
     public bool IsFirstUse(string host) => _firstUse.ContainsKey(Normalize(host));
 
@@ -144,12 +153,18 @@ public static class BridgeHttp
     /// certificate at all, which is never acceptable for a host we are treating as a bridge.</param>
     /// <param name="sslPolicyErrors">The platform's own verdict, used only for hosts that are not
     /// bridges.</param>
+    /// <param name="platformChain">The chain the platform assembled during the handshake. Its
+    /// non-leaf elements are the only place any certificate the server sent *alongside* its leaf
+    /// appears — the validator rebuilds the chain from scratch, so without these it can only verify
+    /// leaves issued directly by a root. Today's bridges are, but discarding this would make that a
+    /// silent requirement rather than a happy fact.</param>
     public static bool ShouldAccept(
         BridgeTrustRegistry registry,
         BridgeCertificateValidator validator,
         string? host,
         X509Certificate2? certificate,
-        SslPolicyErrors sslPolicyErrors)
+        SslPolicyErrors sslPolicyErrors,
+        X509Chain? platformChain = null)
     {
         if (string.IsNullOrWhiteSpace(host))
             return false;
@@ -170,11 +185,13 @@ public static class BridgeHttp
         if (certificate is null)
             return Decide(registry, host, false, new BridgeRejectionInfo(BridgeRejection.NoCertificate));
 
+        var offered = IntermediatesFrom(platformChain, certificate);
+
         if (pinnedId is not null)
         {
-            var trust = validator.Evaluate(certificate, pinnedId);
+            var trust = validator.Evaluate(certificate, pinnedId, offered);
             if (trust is BridgeTrust.Trusted)
-                return Decide(registry, host, true, null!);
+                return Decide(registry, host, true, null);
 
             // WrongBridge and Untrusted are worth telling apart: one means the address now hosts a
             // different bridge, the other means whatever is there cannot prove it is a bridge.
@@ -186,13 +203,32 @@ public static class BridgeHttp
         }
 
         // First contact: prove it is a real bridge, and remember which one it says it is.
-        var observedId = validator.IdentifyGenuineBridge(certificate);
+        var observedId = validator.IdentifyGenuineBridge(certificate, offered);
         if (observedId is null)
             return Decide(
                 registry, host, false, new BridgeRejectionInfo(BridgeRejection.NotAGenuineBridge));
 
         registry.RecordObserved(host, observedId);
-        return Decide(registry, host, true, null!);
+        return Decide(registry, host, true, null);
+    }
+
+    /// <summary>
+    /// The certificates the server sent besides its leaf, pulled out of the platform's chain.
+    ///
+    /// <para>The leaf is excluded because it is what the chain is being built <em>for</em>. Roots are
+    /// not filtered out: an untrusted one is inert here, since the chain still has to terminate at a
+    /// configured anchor, and filtering would mean deciding what counts as a root before the chain
+    /// builder has had its say.</para>
+    /// </summary>
+    private static X509Certificate2[] IntermediatesFrom(X509Chain? chain, X509Certificate2 leaf)
+    {
+        if (chain is null)
+            return [];
+
+        return chain.ChainElements
+            .Select(element => element.Certificate)
+            .Where(certificate => !certificate.RawDataMemory.Span.SequenceEqual(leaf.RawDataMemory.Span))
+            .ToArray();
     }
 
     /// <summary>Records the outcome against the host so a failure can be explained later, and
@@ -256,8 +292,8 @@ public static class BridgeHttp
     {
         var handler = new HttpClientHandler
         {
-            ServerCertificateCustomValidationCallback = (request, certificate, _, errors) =>
-                ShouldAccept(registry, validator, request.RequestUri?.Host, certificate, errors),
+            ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
+                ShouldAccept(registry, validator, request.RequestUri?.Host, certificate, errors, chain),
         };
         return handler;
     }
