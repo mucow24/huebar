@@ -67,7 +67,7 @@ public class HueClientTests
 
         var req = stub.Requests.Single();
         Assert.Equal(HttpMethod.Post, req.Method);
-        Assert.Equal("http://10.0.0.5/api", req.Uri.ToString());
+        Assert.Equal("https://10.0.0.5/api", req.Uri.ToString());
         using var doc = JsonDocument.Parse(req.Body);
         Assert.Equal("huebar#windows", doc.RootElement.GetProperty("devicetype").GetString());
     }
@@ -130,7 +130,7 @@ public class HueClientTests
         Assert.NotNull(config);
         Assert.Equal("Living room", config!.Name);
         Assert.Equal("001788FFFE123456", config.BridgeId);
-        Assert.Equal("http://10.0.0.5/api/USERKEY/config", stub.Requests.Single().Uri.ToString());
+        Assert.Equal("https://10.0.0.5/api/USERKEY/config", stub.Requests.Single().Uri.ToString());
     }
 
     [Fact]
@@ -168,7 +168,7 @@ public class HueClientTests
         Assert.Equal("Lounge", groups["1"].Name);
         Assert.Equal("Room", groups["1"].Type);
         Assert.Equal(2, groups["1"].Lights.Count);
-        Assert.Equal("http://10.0.0.5/api/USERKEY/groups", stub.Requests.Single().Uri.ToString());
+        Assert.Equal("https://10.0.0.5/api/USERKEY/groups", stub.Requests.Single().Uri.ToString());
     }
 
     [Fact]
@@ -184,7 +184,7 @@ public class HueClientTests
 
         Assert.Equal("Relax", scenes["sX"].Name);
         Assert.Equal("1", scenes["sX"].Group);
-        Assert.Equal("http://10.0.0.5/api/USERKEY/scenes", stub.Requests.Single().Uri.ToString());
+        Assert.Equal("https://10.0.0.5/api/USERKEY/scenes", stub.Requests.Single().Uri.ToString());
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public class HueClientTests
         Assert.True(ok);
         var req = stub.Requests.Single();
         Assert.Equal(HttpMethod.Put, req.Method);
-        Assert.Equal("http://10.0.0.5/api/USERKEY/groups/1/action", req.Uri.ToString());
+        Assert.Equal("https://10.0.0.5/api/USERKEY/groups/1/action", req.Uri.ToString());
         using var doc = JsonDocument.Parse(req.Body);
         Assert.Equal("sX", doc.RootElement.GetProperty("scene").GetString());
     }
@@ -241,7 +241,7 @@ public class HueClientTests
         Assert.True(ok);
         var req = stub.Requests.Single();
         Assert.Equal(HttpMethod.Put, req.Method);
-        Assert.Equal("http://10.0.0.5/api/USERKEY/groups/1/action", req.Uri.ToString());
+        Assert.Equal("https://10.0.0.5/api/USERKEY/groups/1/action", req.Uri.ToString());
         using var doc = JsonDocument.Parse(req.Body);
         Assert.False(doc.RootElement.GetProperty("on").GetBoolean());
     }
