@@ -64,6 +64,11 @@ internal static class TrayMenuFlyout
 
                 case TrayMenuSubmenu submenu:
                     var sub = new MenuFlyoutSubItem { Text = submenu.Text };
+                    // The icon column is the system's: it sits ahead of the text, aligns itself
+                    // across the whole flyout and takes the menu's foreground brush, so a room
+                    // icon follows light, dark and high contrast without being told to.
+                    if (submenu.Icon is { } roomIcon)
+                        sub.Icon = RoomIconGeometry.For(roomIcon);
                     foreach (var child in BuildItems(submenu.Items, invoke))
                         sub.Items.Add(child);
                     yield return sub;

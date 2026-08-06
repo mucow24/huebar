@@ -28,6 +28,28 @@ public class TrayMenuModelTests
             _ => "?",
         });
 
+    // ---- Icons ----------------------------------------------------------------
+
+    [Fact]
+    public void Room_submenus_carry_the_icon_for_their_name()
+    {
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+
+        var submenus = nodes.OfType<TrayMenuSubmenu>().ToDictionary(s => s.Text, s => s.Icon);
+        Assert.Equal(RoomIcon.Chair, submenus["Living Room"]);
+        Assert.Equal(RoomIcon.Kitchen, submenus["Kitchen"]);
+    }
+
+    [Fact]
+    public void A_room_the_mapper_has_no_opinion_about_gets_no_icon()
+    {
+        var rooms = new List<Room> { RoomWith("9", "Attic") };
+
+        var nodes = TrayMenuModel.Build(isConnected: true, rooms);
+
+        Assert.Null(Assert.Single(nodes.OfType<TrayMenuSubmenu>()).Icon);
+    }
+
     // ---- Disconnected ---------------------------------------------------------
 
     [Fact]
