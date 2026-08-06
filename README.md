@@ -107,11 +107,29 @@ dotnet publish HueBar/HueBar.csproj -c Release -r win-x64 --self-contained true 
 build without it, because it is what embeds `resources.pri` — the Fluent control styles — into
 the exe rather than leaving it loose on disk. Omitting it fails the publish outright.
 
-`release.bat` also passes `-p:EnableCompressionInSingleFile=true`, which shrinks the result from
-215 MB to 87 MB. Microsoft documents compression as a startup-time cost, but that describes the
-default mode where assemblies are decompressed in memory; single-file WinUI forces
-`IncludeAllContentForSelfExtract`, which writes the bundle to disk before the app starts, so the
-smaller file measured *faster* to launch (~1.5 s warm, ~3.1 s cold) rather than slower.
+`release.bat` adds two more properties on top of that:
+
+- `-p:EnableCompressionInSingleFile=true` shrinks the result from 215 MB to 87 MB. Microsoft
+  documents compression as a startup-time cost, but that describes the default mode where
+  assemblies are decompressed in memory; single-file WinUI forces
+  `IncludeAllContentForSelfExtract`, which writes the bundle to disk before the app starts, so
+  the smaller file measured *faster* to launch (~1.5 s warm, ~3.1 s cold) rather than slower.
+- `-p:PublishTrimmed=true` takes it from 87 MB to ~53 MB. See below before touching JSON.
+
+### Trimming and JSON
+
+Trimming removes framework code nothing statically references — which is exactly why
+reflection-based `System.Text.Json` cannot survive it. The trimmer cannot see that a model's
+properties are only ever reached by reflection, so it strips them and deserialization quietly
+returns objects with null fields. Nothing throws; the app just stops seeing your bridges.
+
+Every JSON call in `HueBar.Core` therefore goes through the source-generated contexts in
+[`JsonContexts.cs`](HueBar.Core/JsonContexts.cs). **If you add a plain `JsonSerializer.Serialize`
+or `Deserialize` call, a trimmed publish will emit `IL2026` for it.** Route it through a context
+rather than suppressing the warning.
+
+Two `IL2104` warnings remain, from Microsoft's own `Microsoft.Windows.SDK.NET` and
+`WinRT.Runtime`. They are not fixable here.
 
 Replace `win-x64` with `win-arm64` for Snapdragon machines; otherwise the app runs under
 emulation.

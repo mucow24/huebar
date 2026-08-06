@@ -60,6 +60,14 @@ REM  the WinAppSDK targets force IncludeAllContentForSelfExtract, which writes t
 REM  bundle to disk first, so the smaller file actually measured *faster* here
 REM  (~1.5 s warm / ~3.1 s cold, vs ~2.4 s / ~3.4 s uncompressed). Re-measure
 REM  before assuming that still holds if the publish settings change.
+REM
+REM  PublishTrimmed then takes 87 MB down to ~53 MB by dropping unreferenced
+REM  framework code. This is only safe because every JSON call in HueBar.Core
+REM  goes through the source-generated contexts in JsonContexts.cs -- reflection
+REM  -based JsonSerializer does not survive trimming, and fails by silently
+REM  deserializing into empty objects rather than by throwing. If you ever add a
+REM  plain JsonSerializer.Serialize/Deserialize call, the publish will warn
+REM  IL2026 and you must route it through a context instead of suppressing it.
 echo.
 echo [2/3] Publishing self-contained single-file exe...
 if exist "%STAGE%" rmdir /s /q "%STAGE%"
@@ -69,6 +77,7 @@ call dotnet publish HueBar\HueBar.csproj -c Release -r %RID% --nologo -v quiet ^
     -p:PublishSingleFile=true ^
     -p:EnableMsixTooling=true ^
     -p:EnableCompressionInSingleFile=true ^
+    -p:PublishTrimmed=true ^
     -o "%STAGE%"
 if errorlevel 1 (set "ERR=Publish failed." & goto :fail)
 if not exist "%STAGE%\HueBar.exe" (set "ERR=Publish reported success but produced no HueBar.exe." & goto :fail)
