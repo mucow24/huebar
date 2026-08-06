@@ -82,5 +82,15 @@ raise a coverage number on code where the test would assert nothing meaningful:
   accent color from the system. The hand-authored palettes this project used to carry (and
   test for contrast) are gone precisely because the OS now supplies them.
 
+- **Trim survival of the WinUI layer** — the suite is Core-only and headless, so it structurally
+  cannot see a trimming regression in the UI assemblies. This is not theoretical: a trimmed
+  single-file publish strips WinUI's concrete geometry projections, which
+  `RoomIconGeometry.For` resolves by name, and every test still passes. `HueBar.Core` is
+  `IsTrimmable`, so a reflecting JSON call there fails the build — but nothing equivalent guards
+  the WinUI side. **A trimmed release therefore requires a manual pass against a real bridge:**
+  open the tray menu, confirm room icons render, open a room submenu, activate a scene, and use
+  "All off". The release build ships untrimmed for exactly this reason; see
+  [README](README.md#why-the-release-build-is-not-trimmed).
+
 If logic worth testing grows inside any of these, extract it into `HueBar.Core` and test
 it there, rather than reaching into the UI to test it in place.

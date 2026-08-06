@@ -17,10 +17,17 @@ REM ---------------------------------------------------------------------------
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
+REM  Validate the architecture argument rather than ignoring it. Silently building x64 for
+REM  `release.bat x86` would hand you a package that looks right and targets the wrong machine.
 set "RID=win-x64"
 set "SUFFIX="
-if /i "%~1"=="arm64"     (set "RID=win-arm64" & set "SUFFIX=-arm64")
-if /i "%~1"=="win-arm64" (set "RID=win-arm64" & set "SUFFIX=-arm64")
+set "ARGOK=1"
+if not "%~1"=="" set "ARGOK=0"
+if /i "%~1"=="x64"       (set "RID=win-x64"   & set "SUFFIX="       & set "ARGOK=1")
+if /i "%~1"=="win-x64"   (set "RID=win-x64"   & set "SUFFIX="       & set "ARGOK=1")
+if /i "%~1"=="arm64"     (set "RID=win-arm64" & set "SUFFIX=-arm64" & set "ARGOK=1")
+if /i "%~1"=="win-arm64" (set "RID=win-arm64" & set "SUFFIX=-arm64" & set "ARGOK=1")
+if "!ARGOK!"=="0" (set "ERR=Unknown argument '%~1'. Use no argument for x64, or 'arm64'." & goto :fail)
 
 where dotnet >nul 2>&1 || (set "ERR=The .NET SDK is not on PATH. Install .NET 10 from https://dotnet.microsoft.com/download/dotnet/10.0" & goto :fail)
 where git    >nul 2>&1 || (set "ERR=git is not on PATH, so the commit hash can't be read." & goto :fail)
@@ -46,7 +53,7 @@ REM --- Gate on the test suite ------------------------------------------------
 REM  This repo's policy is that main stays green; don't hand out a package built
 REM  from a red tree. Delete this block if you want packaging without the gate.
 echo [1/3] Running tests...
-call dotnet test HueBar.sln -c Release --nologo -v quiet
+call dotnet test HueBar.sln -c Release --nologo
 if errorlevel 1 (set "ERR=Tests failed. No package was produced." & goto :fail)
 
 REM --- Publish ---------------------------------------------------------------
@@ -61,13 +68,19 @@ REM  bundle to disk first, so the smaller file actually measured *faster* here
 REM  (~1.5 s warm / ~3.1 s cold, vs ~2.4 s / ~3.4 s uncompressed). Re-measure
 REM  before assuming that still holds if the publish settings change.
 REM
-REM  PublishTrimmed then takes 87 MB down to ~53 MB by dropping unreferenced
-REM  framework code. This is only safe because every JSON call in HueBar.Core
-REM  goes through the source-generated contexts in JsonContexts.cs -- reflection
-REM  -based JsonSerializer does not survive trimming, and fails by silently
-REM  deserializing into empty objects rather than by throwing. If you ever add a
-REM  plain JsonSerializer.Serialize/Deserialize call, the publish will warn
-REM  IL2026 and you must route it through a context instead of suppressing it.
+REM  PublishTrimmed is deliberately NOT set, and must not be added casually. It
+REM  would take the exe to ~53 MB, but PublishSingleFile trims far more
+REM  aggressively than a folder publish: measured on the shipped artifact, it
+REM  strips Microsoft.WinUI.dll from 7 MB to 303 KB and removes every concrete
+REM  geometry projection (PathGeometry, GeometryGroup, ...). RoomIconGeometry.For
+REM  resolves one by name via XamlBindingHelper.ConvertValue, so every room
+REM  submenu would fail at runtime. Nothing catches this at build time and the
+REM  Core-only test suite cannot see it.
+REM
+REM  If you want the size back: root the WinUI assemblies (TrimmerRootAssembly
+REM  for Microsoft.WinUI, Microsoft.Windows.SDK.NET, WinRT.Runtime), then click
+REM  through the tray menu, room icons and scene activation on the trimmed
+REM  artifact against a real bridge before trusting it. See README.
 echo.
 echo [2/3] Publishing self-contained single-file exe...
 if exist "%STAGE%" rmdir /s /q "%STAGE%"
@@ -77,7 +90,6 @@ call dotnet publish HueBar\HueBar.csproj -c Release -r %RID% --nologo -v quiet ^
     -p:PublishSingleFile=true ^
     -p:EnableMsixTooling=true ^
     -p:EnableCompressionInSingleFile=true ^
-    -p:PublishTrimmed=true ^
     -o "%STAGE%"
 if errorlevel 1 (set "ERR=Publish failed." & goto :fail)
 if not exist "%STAGE%\HueBar.exe" (set "ERR=Publish reported success but produced no HueBar.exe." & goto :fail)
@@ -106,6 +118,8 @@ pause
 exit /b 0
 
 :fail
+REM Don't leave ~200 MB of staged publish output behind after a failed run.
+if defined STAGE if exist "%STAGE%" rmdir /s /q "%STAGE%"
 echo.
 echo  -----------------------------------------------------
 echo   BUILD FAILED

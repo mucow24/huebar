@@ -5,6 +5,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>HueBar.Core</RootNamespace>
+
+    <!--
+      Declares this library trim-safe, which turns on the trim analyzer for every ordinary
+      `dotnet build`. That is the point: all JSON here goes through the source-generated contexts
+      in JsonContexts.cs, and a reflection-based JsonSerializer call would break a trimmed build
+      by silently deserializing into empty objects. Without this flag the only thing that catches
+      such a call is a manual trimmed publish, which CI never runs — so the rule would be
+      honor-system. With it, the offending call fails the normal build with IL2026.
+    -->
+    <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
 
 </Project>

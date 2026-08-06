@@ -60,9 +60,11 @@ public sealed class HuePairRequest
 }
 
 /// <summary>
-/// Body of <c>PUT /groups/&lt;id&gt;/action</c>. Exactly one field is set per call —
+/// Body of <c>PUT /groups/&lt;id&gt;/action</c>. Callers set exactly one field —
 /// <c>{"scene":"..."}</c> to recall a scene, <c>{"on":false}</c> to turn a room off — and the
-/// unset one is omitted, so the bridge still receives the single-key object it expects.
+/// unset one is omitted, so the bridge receives the single-key object it expects. The type
+/// itself does not enforce that: setting both yields a two-key object and setting neither
+/// yields <c>{}</c>, so <see cref="HueClient"/> is where the one-field rule lives.
 /// (These were anonymous types before; source-generated serialization needs a named shape.)
 /// </summary>
 public sealed class HueGroupAction
