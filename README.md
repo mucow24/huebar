@@ -69,6 +69,14 @@ passes. See [`TESTING.md`](TESTING.md) for the policy and what is (and isn't) te
 
 ## Publish a standalone .exe
 
+To cut a release, double-click [`release.bat`](release.bat) in the repo root. It runs the test
+suite, publishes a self-contained single-file exe (~87 MB), and drops it in `publish\` named after
+the commit it was built from — e.g. `publish\HueBar-127c5b1.exe`. That one file is the entire app.
+Pass `arm64` as an argument to target Snapdragon machines; if the working tree has uncommitted
+changes the filename picks up a `-dirty` suffix.
+
+The rest of this section covers the underlying `dotnet publish` invocations.
+
 Framework-dependent — smaller, but the target machine needs **both** the .NET 10 Desktop
 Runtime and the Windows App Runtime installed. Without the latter the app exits at startup
 with a "this application requires the Windows App Runtime" dialog:
@@ -88,14 +96,72 @@ Both `WindowsAppSDKSelfContained` **and** `--self-contained` are needed: the fir
 the Windows App Runtime, the second bundles .NET. Setting only one still leaves a
 prerequisite behind.
 
-> WinUI 3 does not support `PublishSingleFile`, so the output is a folder rather than a lone
-> `.exe`.
+Single file — one `.exe` with nothing beside it, which is what [`release.bat`](release.bat)
+produces:
+
+```powershell
+dotnet publish HueBar/HueBar.csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:PublishSingleFile=true -p:EnableMsixTooling=true
+```
+
+`EnableMsixTooling` is not optional here: the Windows App SDK's single-file targets refuse to
+build without it, because it is what embeds `resources.pri` — the Fluent control styles — into
+the exe rather than leaving it loose on disk. Omitting it fails the publish outright.
+
+`release.bat` also passes `-p:EnableCompressionInSingleFile=true`, which shrinks the result from
+215 MB to 87 MB. Microsoft documents compression as a startup-time cost, but that describes the
+default mode where assemblies are decompressed in memory; single-file WinUI forces
+`IncludeAllContentForSelfExtract`, which writes the bundle to disk before the app starts, so the
+smaller file measured *faster* to launch (~1.5 s warm, ~3.1 s cold) rather than slower.
+
+### Why the release build is not trimmed
+
+`-p:PublishTrimmed=true` takes the exe from 87 MB to ~53 MB, and it is tempting. **Don't add it
+without reading this.**
+
+`PublishSingleFile` trims far more aggressively than a folder publish does. Measured on the
+actual shipped artifact, a trimmed single-file build strips `Microsoft.WinUI.dll` from 7 MB to
+303 KB and removes every concrete geometry projection — `PathGeometry`, `GeometryGroup`,
+`RectangleGeometry` and friends — leaving only the abstract `Geometry` base.
+[`RoomIconGeometry.For`](HueBar/RoomIconGeometry.cs) resolves one of those by name through
+`XamlBindingHelper.ConvertValue`, and it runs for every room submenu. Nothing catches this at
+build time, and the Core-only test suite structurally cannot see it. (Note the same check against
+a *folder* publish shows `Microsoft.WinUI.dll` untouched at 7 MB — measure the real artifact, not
+the folder.)
+
+If you want the size back, root the WinUI assemblies so the trimmer leaves them whole:
+
+```xml
+<ItemGroup Condition="'$(PublishTrimmed)'=='true'">
+  <TrimmerRootAssembly Include="Microsoft.WinUI" />
+  <TrimmerRootAssembly Include="Microsoft.Windows.SDK.NET" />
+  <TrimmerRootAssembly Include="WinRT.Runtime" />
+</ItemGroup>
+```
+
+That lands around 61 MB. WinUI's XAML layer resolves types by name, so it cannot be
+member-trimmed. Before shipping such a build, run it against a real bridge and click through the
+tray menu, room icons, a room submenu, scene activation and "All off" — startup succeeding proves
+nothing about those paths.
+
+### JSON must stay source-generated
+
+Trimming removes code nothing statically references, which is why reflection-based
+`System.Text.Json` cannot survive it: the trimmer cannot see that a model's properties are only
+reached by reflection, so it strips them and deserialization quietly returns objects with null
+fields. Nothing throws; the app just stops seeing your bridges.
+
+Every JSON call in `HueBar.Core` therefore goes through the source-generated contexts in
+[`JsonContexts.cs`](HueBar.Core/JsonContexts.cs). `HueBar.Core` sets `<IsTrimmable>true</IsTrimmable>`
+so this is enforced: **a plain `JsonSerializer.Serialize`/`Deserialize` call fails the ordinary
+`dotnet build` with `IL2026`**, not just a trimmed publish. Route it through a context rather than
+suppressing the warning.
 
 Replace `win-x64` with `win-arm64` for Snapdragon machines; otherwise the app runs under
 emulation.
 
-The build lands in `HueBar\bin\Release\net10.0-windows10.0.19041.0\<rid>\publish\`. Drop a
-shortcut to `HueBar.exe` in `shell:startup` to launch HueBar at login.
+These land in `HueBar\bin\Release\net10.0-windows10.0.19041.0\<rid>\publish\`; `release.bat`
+collects its exe into `publish\` at the repo root instead. Drop a shortcut to `HueBar.exe` in
+`shell:startup` to launch HueBar at login.
 
 ## Where's the icon?
 
