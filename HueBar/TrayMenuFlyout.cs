@@ -58,6 +58,10 @@ internal static class TrayMenuFlyout
 
                 case TrayMenuItem item:
                     var menuItem = new MenuFlyoutItem { Text = item.Text };
+                    // A scene's colours, drawn into the same system-owned icon column the area
+                    // icons use. Null for everything else, which leaves the column empty rather
+                    // than misaligned — WinUI reserves it for the whole flyout either way.
+                    menuItem.Icon = SceneSwatchIcon.For(item.Swatch);
                     menuItem.Click += (_, _) => invoke(item);
                     yield return menuItem;
                     break;

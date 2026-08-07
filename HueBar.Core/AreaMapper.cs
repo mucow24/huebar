@@ -53,6 +53,13 @@ public sealed class SceneRef
 {
     public required string Id { get; init; }
     public required string Name { get; init; }
+
+    /// <summary>
+    /// The colours this scene was designed around, already converted to sRGB — see
+    /// <see cref="SceneSwatch"/>. Empty when the bridge reports no palette, which the menu shows as
+    /// no swatch rather than as a black one.
+    /// </summary>
+    public IReadOnlyList<SwatchColor> Swatch { get; init; } = [];
 }
 
 /// <summary>
@@ -101,7 +108,12 @@ public static class AreaMapper
             if (scene.Group is not { } group)
                 continue;
             if (byAreaId.TryGetValue(group.Rid, out var area))
-                area.Scenes.Add(new SceneRef { Id = scene.Id, Name = scene.Metadata.Name });
+                area.Scenes.Add(new SceneRef
+                {
+                    Id = scene.Id,
+                    Name = scene.Metadata.Name,
+                    Swatch = SceneSwatch.ForScene(scene),
+                });
         }
 
         foreach (var area in areas)

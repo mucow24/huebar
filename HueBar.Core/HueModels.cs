@@ -86,6 +86,85 @@ public sealed class HueSceneResource
 
     /// <summary>The room or zone this scene applies to. <c>rtype</c> is <c>room</c> or <c>zone</c>.</summary>
     [JsonPropertyName("group")] public HueResourceReference? Group { get; set; }
+
+    /// <summary>
+    /// The colours the scene was designed around.
+    ///
+    /// <para>Preferred over reading <c>actions[]</c> per light: the palette is already the curated,
+    /// deduplicated set — a scene spread over fourteen lamps still has four or five palette entries
+    /// — whereas the actions are one entry per lamp and would need averaging to say anything.</para>
+    /// </summary>
+    [JsonPropertyName("palette")] public HueScenePalette? Palette { get; set; }
+
+    /// <summary>
+    /// What the scene does to each light. Read only as a fallback when <see cref="Palette"/> is
+    /// empty — Hue's own built-in scenes ("Bright", "Concentrate", "Read"…) carry no palette but do
+    /// say, per lamp, what colour temperature they set.
+    /// </summary>
+    [JsonPropertyName("actions")] public List<HueSceneAction> Actions { get; set; } = new();
+}
+
+/// <summary>One light's share of a scene.</summary>
+public sealed class HueSceneAction
+{
+    [JsonPropertyName("action")] public HueLightState? Action { get; set; }
+}
+
+/// <summary>What a scene sets a single light to.</summary>
+public sealed class HueLightState
+{
+    [JsonPropertyName("color")] public HueColor? Color { get; set; }
+    [JsonPropertyName("color_temperature")] public HueMirek? ColorTemperature { get; set; }
+    [JsonPropertyName("dimming")] public HueDimming? Dimming { get; set; }
+}
+
+/// <summary>A scene's colour set. Any of these lists may be empty; a scene built only from warm
+/// whites has colour temperatures and no colours at all.</summary>
+public sealed class HueScenePalette
+{
+    [JsonPropertyName("color")] public List<HuePaletteColor> Color { get; set; } = new();
+
+    [JsonPropertyName("color_temperature")]
+    public List<HuePaletteColorTemperature> ColorTemperature { get; set; } = new();
+}
+
+/// <summary>One colour in a palette: a chromaticity, and how bright it is shown.</summary>
+public sealed class HuePaletteColor
+{
+    [JsonPropertyName("color")] public HueColor? Color { get; set; }
+    [JsonPropertyName("dimming")] public HueDimming? Dimming { get; set; }
+}
+
+/// <summary>One white in a palette, as a colour temperature rather than a chromaticity.</summary>
+public sealed class HuePaletteColorTemperature
+{
+    [JsonPropertyName("color_temperature")] public HueMirek? ColorTemperature { get; set; }
+    [JsonPropertyName("dimming")] public HueDimming? Dimming { get; set; }
+}
+
+public sealed class HueColor
+{
+    [JsonPropertyName("xy")] public HueXy? Xy { get; set; }
+}
+
+/// <summary>A CIE 1931 chromaticity. Carries no brightness — that lives in <c>dimming</c>.</summary>
+public sealed class HueXy
+{
+    [JsonPropertyName("x")] public double X { get; set; }
+    [JsonPropertyName("y")] public double Y { get; set; }
+}
+
+/// <summary>Reciprocal megakelvin: <c>mirek = 1000000 / kelvin</c>. Hue reports roughly 153 (6500K)
+/// to 500 (2000K).</summary>
+public sealed class HueMirek
+{
+    [JsonPropertyName("mirek")] public int Mirek { get; set; }
+}
+
+/// <summary>Brightness as a percentage, 0 to 100.</summary>
+public sealed class HueDimming
+{
+    [JsonPropertyName("brightness")] public double Brightness { get; set; }
 }
 
 /// <summary>The bridge resource. Carries the immutable id HueBar pins certificates against.</summary>

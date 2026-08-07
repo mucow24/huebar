@@ -13,6 +13,10 @@ sits in your notification area; click it to pick a **room** → **scene**.
   bridge's key is already stored. Credentials are saved to `%AppData%\HueBar\settings.json`.
 - **Rooms → scenes menu** — left- or right-click the tray icon to get a menu of the active
   bridge's rooms (and zones). Each room expands to its scenes; picking one activates it.
+- **Scene colour swatches** — each scene shows a small circle of the colours it actually sets,
+  swept corner to corner, so a scene can be found by eye ("the pink one") without reading names.
+  The colours come from the scene's own palette, converted from CIE xy to sRGB; Hue's built-in
+  scenes carry no palette, so those fall back to what the scene does to each lamp.
 - **Room and zone icons** — each entry carries an icon matched to the *archetype* your bridge
   reports for it (`bedroom`, `kitchen`, `garden`…), so renaming it in the Hue app never changes its
   icon and non-English names work exactly as well. Zones are archetyped too, so they get real icons

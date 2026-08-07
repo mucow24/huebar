@@ -37,12 +37,14 @@ public class AreaMapperTests
                 },
         };
 
-    private static HueSceneResource Scene(string id, string name, string groupId, string groupType) =>
+    private static HueSceneResource Scene(
+        string id, string name, string groupId, string groupType, HueScenePalette? palette = null) =>
         new()
         {
             Id = id,
             Metadata = new HueMetadata { Name = name },
             Group = new HueResourceReference { Rid = groupId, Rtype = groupType },
+            Palette = palette,
         };
 
     // ---- Areas ---------------------------------------------------------------
@@ -185,6 +187,39 @@ public class AreaMapperTests
         var areas = AreaMapper.BuildAreas([AreaResource(LoungeId, "Lounge")], [], []);
 
         Assert.Empty(Assert.Single(areas).Scenes);
+    }
+
+    // ---- Swatches ------------------------------------------------------------
+
+    [Fact]
+    public void A_scenes_palette_is_carried_through_as_swatch_colours()
+    {
+        // sRGB's own red primary, so the expected output is fixed by the standard rather than by
+        // this codebase's arithmetic.
+        var palette = new HueScenePalette
+        {
+            Color =
+            {
+                new HuePaletteColor { Color = new HueColor { Xy = new HueXy { X = 0.64, Y = 0.33 } } },
+            },
+        };
+
+        var areas = AreaMapper.BuildAreas(
+            [AreaResource(LoungeId, "Lounge")], [], [Scene("s1", "Relax", LoungeId, "room", palette)]);
+
+        var swatch = Assert.Single(Assert.Single(areas).Scenes).Swatch;
+        Assert.Equal(255, Assert.Single(swatch).R);
+    }
+
+    [Fact]
+    public void A_scene_with_no_palette_carries_an_empty_swatch_rather_than_null()
+    {
+        // The menu asks whether there is anything to draw; a null here would be a crash at the
+        // point where an icon is being built, deep inside flyout construction.
+        var areas = AreaMapper.BuildAreas(
+            [AreaResource(LoungeId, "Lounge")], [], [Scene("s1", "Relax", LoungeId, "room")]);
+
+        Assert.Empty(Assert.Single(Assert.Single(areas).Scenes).Swatch);
     }
 
     // ---- includeZones --------------------------------------------------------

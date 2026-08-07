@@ -48,6 +48,7 @@ UI-toolkit dependency), so the whole suite runs headlessly on any OS.
 | `BridgeCertificateValidator` / `BridgeHttp` / `BridgeDirectory` | unit + real handshake | Chain-to-anchor against Signify's two roots, bridge-id name matching, issuance through an intermediate, and the pin/settings pair staying in step. Untouched by the v2 migration: v2 is the same HTTPS to the same bridge |
 | `PairResult` / models | unit | Factory methods, `LinkButtonNotPressed`, and `[JsonPropertyName]` wiring against payloads **captured verbatim from a real bridge** — the models and their tests share an author, so invented JSON would encode a misunderstanding twice and still pass |
 | `AreaIconMapper` | unit | The archetype → icon table: that every one of Hue's forty documented `archetype` values maps to an icon, that the table contains nothing Hue doesn't define (a typo'd key would match nothing while its archetype fell silently to the fallback), that all forty icons are distinct, case- and whitespace-tolerance, that a **zone** gets a real icon from its own archetype (v1 could not — zones carried no classification), and that anything unrecognised lands on `LightGroup` rather than on nothing |
+| `SceneSwatch` | unit | The CIE xy + brightness → sRGB conversion, anchored on the sRGB primaries and D65 white point — chromaticities *defined* by the standard, so they check the matrix against something external rather than against the same arithmetic the implementation uses. Plus the gamma transfer curve, out-of-gamut desaturation, the Planckian locus for colour temperature, the palette→actions fallback with deduplication, and the legibility floor that keeps a zero-brightness scene from drawing as a black circle |
 | `TrayMenuModel` | unit | The tray menu's *shape* in every state: the disconnected / no-areas / areas branches, a submenu per area with its scenes plus "All off", that a scene item carries only its scene id (v2 recalls the scene itself), that "All off" is **omitted** when an area has no `grouped_light` to address, the "Exit is last" and "Settings always reachable" invariants, separator placement, and labels staying verbatim (an area called `Mum & Dad's` must not gain a second ampersand) |
 
 \* "integration" here = the client exercised end-to-end against a stubbed transport, not
@@ -76,6 +77,12 @@ raise a coverage number on code where the test would assert nothing meaningful:
   in-bounds and the right way up — which is what caught that Material's grid has its origin at the
   bottom. Note `For` throws on an `AreaIcon` with no artwork rather than returning null, so a member
   added without a path fails loudly instead of leaving a hole in the icon column.
+- **`SceneSwatchIcon`** — turns a list of colours into a bitmap. The colour *decisions* are all in
+  `SceneSwatch` and tested there; what remains is a nested loop writing BGRA bytes and a circle
+  test, where a unit test would assert the same arithmetic it performs. The shape of the icon slot
+  it draws into was established by measurement rather than assumption — a `Viewbox` fixed at 16×16
+  that scales content uniformly, which is why the swatch is square and drawn at 4× for the
+  downscale to antialias.
 - **`App` / `SettingsWindow` (WinUI)** — UI shells and event wiring. The *logic* they used to
   contain has been extracted into Core and is tested there: the pairing loop in
   `BridgePairing`, the menu's shape in `TrayMenuModel`. What remains is presentation and
