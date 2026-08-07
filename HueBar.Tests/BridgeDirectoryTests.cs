@@ -20,8 +20,8 @@ public class BridgeDirectoryTests
         return settings;
     }
 
-    private static BridgeEntry Entry(string id, string ip, string username = "KEY") =>
-        new() { Id = id, BridgeIp = ip, Username = username };
+    private static BridgeEntry Entry(string id, string ip, string applicationKey = "KEY") =>
+        new() { Id = id, BridgeIp = ip, ApplicationKey = applicationKey };
 
     // ---- SyncTrust -----------------------------------------------------------
 
@@ -54,7 +54,7 @@ public class BridgeDirectoryTests
     [Fact]
     public void Syncing_skips_an_entry_with_no_credentials()
     {
-        var settings = SettingsWith(Entry(BridgeId, Ip, username: ""));
+        var settings = SettingsWith(Entry(BridgeId, Ip, applicationKey: ""));
         var trust = new BridgeTrustRegistry();
 
         BridgeDirectory.SyncTrust(settings, trust);

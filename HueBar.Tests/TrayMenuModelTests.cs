@@ -4,23 +4,30 @@ namespace HueBar.Tests;
 
 public class TrayMenuModelTests
 {
-    /// <summary>A room the bridge did not classify — i.e. a Zone, or a Room with no class.</summary>
-    private static Room RoomWith(string id, string name, params (string Id, string Name)[] scenes) =>
-        ClassedRoom(id, name, null, scenes);
-
-    private static Room ClassedRoom(
-        string id, string name, string? hueClass, params (string Id, string Name)[] scenes)
+    private static Area AreaWith(
+        string id,
+        string name,
+        string? archetype = null,
+        string? groupedLightId = "gl-1",
+        params (string Id, string Name)[] scenes)
     {
-        var room = new Room { Id = id, Name = name, Class = hueClass };
+        var area = new Area
+        {
+            Id = id,
+            Name = name,
+            Kind = AreaKind.Room,
+            Archetype = archetype,
+            GroupedLightId = groupedLightId,
+        };
         foreach (var (sceneId, sceneName) in scenes)
-            room.Scenes.Add(new SceneRef { Id = sceneId, Name = sceneName });
-        return room;
+            area.Scenes.Add(new SceneRef { Id = sceneId, Name = sceneName });
+        return area;
     }
 
-    private static List<Room> SampleRooms() => new()
+    private static List<Area> SampleAreas() => new()
     {
-        ClassedRoom("1", "Living Room", "Living room", ("sA", "Bright"), ("sB", "Relax")),
-        ClassedRoom("2", "Kitchen", "Kitchen", ("sC", "Cooking")),
+        AreaWith("1", "Living Room", "living_room", "gl-living", ("sA", "Bright"), ("sB", "Relax")),
+        AreaWith("2", "Kitchen", "kitchen", "gl-kitchen", ("sC", "Cooking")),
     };
 
     private static IEnumerable<string> LabelsOf(IEnumerable<TrayMenuNode> nodes) =>
@@ -36,25 +43,43 @@ public class TrayMenuModelTests
     // ---- Icons ----------------------------------------------------------------
 
     [Fact]
-    public void Room_submenus_carry_the_icon_for_their_class()
+    public void Area_submenus_carry_the_icon_for_their_archetype()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         var submenus = nodes.OfType<TrayMenuSubmenu>().ToDictionary(s => s.Text, s => s.Icon);
-        Assert.Equal(RoomIcon.Chair, submenus["Living Room"]);
-        Assert.Equal(RoomIcon.Skillet, submenus["Kitchen"]);
+        Assert.Equal(AreaIcon.Chair, submenus["Living Room"]);
+        Assert.Equal(AreaIcon.Skillet, submenus["Kitchen"]);
     }
 
     [Fact]
-    public void An_unclassified_room_falls_back_to_the_light_group()
+    public void An_area_with_no_archetype_falls_back_to_the_light_group()
     {
-        // Named "Attic", which is a Hue class — but the bridge did not say so, and the name is not
-        // consulted. Every zone lands here too, so the icon column stays filled all the way down.
-        var rooms = new List<Room> { RoomWith("9", "Attic") };
+        // Named "Attic", which is a real archetype — but the bridge did not say so, and the name is
+        // not consulted. The icon column stays filled all the way down.
+        var areas = new List<Area> { AreaWith("9", "Attic") };
 
-        var nodes = TrayMenuModel.Build(isConnected: true, rooms);
+        var nodes = TrayMenuModel.Build(isConnected: true, areas);
 
-        Assert.Equal(RoomIcon.LightGroup, Assert.Single(nodes.OfType<TrayMenuSubmenu>()).Icon);
+        Assert.Equal(AreaIcon.LightGroup, Assert.Single(nodes.OfType<TrayMenuSubmenu>()).Icon);
+    }
+
+    [Fact]
+    public void A_zone_carries_the_icon_for_its_own_archetype()
+    {
+        // Under v1 every zone landed on the fallback icon because zones had no classification.
+        var zone = new Area
+        {
+            Id = "z1",
+            Name = "Downstairs",
+            Kind = AreaKind.Zone,
+            Archetype = "downstairs",
+            GroupedLightId = "gl-z1",
+        };
+
+        var nodes = TrayMenuModel.Build(isConnected: true, new List<Area> { zone });
+
+        Assert.Equal(AreaIcon.South, Assert.Single(nodes.OfType<TrayMenuSubmenu>()).Icon);
     }
 
     // ---- Disconnected ---------------------------------------------------------
@@ -62,7 +87,7 @@ public class TrayMenuModelTests
     [Fact]
     public void Disconnected_menu_offers_a_way_to_connect()
     {
-        var nodes = TrayMenuModel.Build(isConnected: false, Array.Empty<Room>());
+        var nodes = TrayMenuModel.Build(isConnected: false, Array.Empty<Area>());
 
         Assert.Contains(nodes.OfType<TrayMenuItem>(),
             i => i.Command == TrayCommand.OpenSettings);
@@ -71,7 +96,7 @@ public class TrayMenuModelTests
     [Fact]
     public void Disconnected_menu_says_so()
     {
-        var nodes = TrayMenuModel.Build(isConnected: false, Array.Empty<Room>());
+        var nodes = TrayMenuModel.Build(isConnected: false, Array.Empty<Area>());
 
         Assert.Contains(nodes.OfType<TrayMenuLabel>(), l => l.Text == "Not connected to a bridge");
     }
@@ -80,47 +105,47 @@ public class TrayMenuModelTests
     public void Disconnected_menu_offers_no_refresh()
     {
         // Nothing to refresh without a bridge; offering it would just produce an error balloon.
-        var nodes = TrayMenuModel.Build(isConnected: false, Array.Empty<Room>());
+        var nodes = TrayMenuModel.Build(isConnected: false, Array.Empty<Area>());
 
         Assert.DoesNotContain(nodes.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.Refresh);
     }
 
     [Fact]
-    public void Disconnected_menu_ignores_any_stale_cached_rooms()
+    public void Disconnected_menu_ignores_any_stale_cached_areas()
     {
-        // Rooms can still be in memory from a previous session after the bridge is forgotten.
-        var nodes = TrayMenuModel.Build(isConnected: false, SampleRooms());
+        // Areas can still be in memory from a previous session after the bridge is forgotten.
+        var nodes = TrayMenuModel.Build(isConnected: false, SampleAreas());
 
         Assert.Empty(nodes.OfType<TrayMenuSubmenu>());
     }
 
-    // ---- Connected, no rooms --------------------------------------------------
+    // ---- Connected, no areas --------------------------------------------------
 
     [Fact]
-    public void Connected_with_no_rooms_says_so_and_offers_refresh()
+    public void Connected_with_no_areas_says_so_and_offers_refresh()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, Array.Empty<Room>());
+        var nodes = TrayMenuModel.Build(isConnected: true, Array.Empty<Area>());
 
         Assert.Contains(nodes.OfType<TrayMenuLabel>(), l => l.Text == "No rooms found");
         Assert.Contains(nodes.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.Refresh);
         Assert.Contains(nodes.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.OpenSettings);
     }
 
-    // ---- Connected, with rooms ------------------------------------------------
+    // ---- Connected, with areas ------------------------------------------------
 
     [Fact]
-    public void Each_room_becomes_a_submenu_in_the_order_given()
+    public void Each_area_becomes_a_submenu_in_the_order_given()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         Assert.Equal(new[] { "Living Room", "Kitchen" },
             nodes.OfType<TrayMenuSubmenu>().Select(s => s.Text));
     }
 
     [Fact]
-    public void A_rooms_scenes_are_listed_in_the_order_given()
+    public void An_areas_scenes_are_listed_in_the_order_given()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         var living = nodes.OfType<TrayMenuSubmenu>().Single(s => s.Text == "Living Room");
         Assert.Equal(new[] { "Bright", "Relax" },
@@ -130,43 +155,60 @@ public class TrayMenuModelTests
     }
 
     [Fact]
-    public void A_scene_item_carries_both_its_room_and_scene_id()
+    public void A_scene_item_carries_its_scene_id_and_nothing_else()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        // v2 recalls the scene resource itself — it already knows which area it belongs to — so an
+        // area id on a scene item would be dead weight the dispatcher would have to ignore.
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         var living = nodes.OfType<TrayMenuSubmenu>().Single(s => s.Text == "Living Room");
         var bright = living.Items.OfType<TrayMenuItem>().Single(i => i.Text == "Bright");
 
         Assert.Equal(TrayCommand.ActivateScene, bright.Command);
-        Assert.Equal("1", bright.RoomId);
         Assert.Equal("sA", bright.SceneId);
+        Assert.Null(bright.GroupedLightId);
     }
 
     [Fact]
-    public void Every_room_submenu_ends_with_all_off_targeting_that_room()
+    public void Every_area_submenu_ends_with_all_off_targeting_its_grouped_light()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         foreach (var submenu in nodes.OfType<TrayMenuSubmenu>())
         {
             var last = Assert.IsType<TrayMenuItem>(submenu.Items[^1]);
             Assert.Equal("All off", last.Text);
-            Assert.Equal(TrayCommand.TurnRoomOff, last.Command);
+            Assert.Equal(TrayCommand.TurnAreaOff, last.Command);
             Assert.Null(last.SceneId);
         }
 
         var kitchen = nodes.OfType<TrayMenuSubmenu>().Single(s => s.Text == "Kitchen");
-        Assert.Equal("2", ((TrayMenuItem)kitchen.Items[^1]).RoomId);
+        Assert.Equal("gl-kitchen", ((TrayMenuItem)kitchen.Items[^1]).GroupedLightId);
     }
 
     [Fact]
-    public void A_room_with_no_scenes_says_so_but_can_still_be_turned_off()
+    public void All_off_is_omitted_when_an_area_has_no_grouped_light()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, new[] { RoomWith("7", "Garage") });
+        // Nothing to address the command to. Offering a control that cannot be sent anywhere would
+        // fail at click time with an error the user can do nothing about.
+        var areas = new List<Area> { AreaWith("7", "Garage", groupedLightId: null, scenes: ("s1", "Bright")) };
+
+        var nodes = TrayMenuModel.Build(isConnected: true, areas);
+
+        var garage = Assert.Single(nodes.OfType<TrayMenuSubmenu>());
+        Assert.DoesNotContain(garage.Items.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.TurnAreaOff);
+        Assert.DoesNotContain(garage.Items, n => n is TrayMenuSeparator);
+        Assert.Contains(garage.Items.OfType<TrayMenuItem>(), i => i.Text == "Bright");
+    }
+
+    [Fact]
+    public void An_area_with_no_scenes_says_so_but_can_still_be_turned_off()
+    {
+        var nodes = TrayMenuModel.Build(isConnected: true, new[] { AreaWith("7", "Garage") });
 
         var garage = nodes.OfType<TrayMenuSubmenu>().Single();
         Assert.Contains(garage.Items.OfType<TrayMenuLabel>(), l => l.Text == "No scenes");
-        Assert.Contains(garage.Items.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.TurnRoomOff);
+        Assert.Contains(garage.Items.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.TurnAreaOff);
     }
 
     // ---- Invariants across every branch ---------------------------------------
@@ -175,11 +217,11 @@ public class TrayMenuModelTests
     [InlineData(false, 0)]
     [InlineData(true, 0)]
     [InlineData(true, 2)]
-    public void Exit_is_always_the_last_entry(bool connected, int roomCount)
+    public void Exit_is_always_the_last_entry(bool connected, int areaCount)
     {
-        var rooms = roomCount == 0 ? new List<Room>() : SampleRooms();
+        var areas = areaCount == 0 ? new List<Area>() : SampleAreas();
 
-        var nodes = TrayMenuModel.Build(connected, rooms);
+        var nodes = TrayMenuModel.Build(connected, areas);
 
         var last = Assert.IsType<TrayMenuItem>(nodes[^1]);
         Assert.Equal(TrayCommand.Exit, last.Command);
@@ -189,11 +231,11 @@ public class TrayMenuModelTests
     [InlineData(false, 0)]
     [InlineData(true, 0)]
     [InlineData(true, 2)]
-    public void Settings_is_always_reachable(bool connected, int roomCount)
+    public void Settings_is_always_reachable(bool connected, int areaCount)
     {
-        var rooms = roomCount == 0 ? new List<Room>() : SampleRooms();
+        var areas = areaCount == 0 ? new List<Area>() : SampleAreas();
 
-        var nodes = TrayMenuModel.Build(connected, rooms);
+        var nodes = TrayMenuModel.Build(connected, areas);
 
         Assert.Contains(nodes.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.OpenSettings);
     }
@@ -201,7 +243,7 @@ public class TrayMenuModelTests
     [Fact]
     public void Menu_never_starts_or_ends_with_a_separator()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         Assert.IsNotType<TrayMenuSeparator>(nodes[0]);
         Assert.IsNotType<TrayMenuSeparator>(nodes[^1]);
@@ -210,18 +252,18 @@ public class TrayMenuModelTests
     [Fact]
     public void Menu_never_has_two_separators_in_a_row()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         foreach (var (a, b) in nodes.Zip(nodes.Skip(1)))
             Assert.False(a is TrayMenuSeparator && b is TrayMenuSeparator);
     }
 
     [Fact]
-    public void Room_targeting_commands_always_carry_the_ids_they_need()
+    public void Targeted_commands_always_carry_the_id_they_need()
     {
         // App.Invoke dispatches on these ids. This is the invariant that lets it treat a missing
         // id as "impossible" rather than dereferencing null inside an async void handler.
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         var targeted = nodes.OfType<TrayMenuSubmenu>()
             .SelectMany(s => s.Items)
@@ -234,49 +276,48 @@ public class TrayMenuModelTests
             switch (item.Command)
             {
                 case TrayCommand.ActivateScene:
-                    Assert.False(string.IsNullOrEmpty(item.RoomId));
                     Assert.False(string.IsNullOrEmpty(item.SceneId));
                     break;
-                case TrayCommand.TurnRoomOff:
-                    Assert.False(string.IsNullOrEmpty(item.RoomId));
+                case TrayCommand.TurnAreaOff:
+                    Assert.False(string.IsNullOrEmpty(item.GroupedLightId));
                     break;
             }
         }
     }
 
     [Fact]
-    public void App_level_commands_carry_no_room_or_scene_id()
+    public void App_level_commands_carry_no_target_id()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         foreach (var item in nodes.OfType<TrayMenuItem>())
         {
-            Assert.Null(item.RoomId);
             Assert.Null(item.SceneId);
+            Assert.Null(item.GroupedLightId);
         }
     }
 
     // ---- Labels are verbatim --------------------------------------------------
 
     [Fact]
-    public void Ampersands_in_bridge_names_are_not_escaped()
+    public void Ampersands_in_area_names_are_not_escaped()
     {
         // Win32/WinForms menus need "&&" to render one "&"; XAML menus do not, and doubling it
         // there shows the user a literal second ampersand. This is the regression that the old
         // MenuText.Escape would reintroduce.
-        var rooms = new[] { RoomWith("1", "Mum & Dad's", ("s1", "Wake & Read")) };
+        var areas = new[] { AreaWith("1", "Mum & Dad's", scenes: ("s1", "Wake & Read")) };
 
-        var nodes = TrayMenuModel.Build(isConnected: true, rooms);
+        var nodes = TrayMenuModel.Build(isConnected: true, areas);
 
-        var room = nodes.OfType<TrayMenuSubmenu>().Single();
-        Assert.Equal("Mum & Dad's", room.Text);
-        Assert.Contains(room.Items.OfType<TrayMenuItem>(), i => i.Text == "Wake & Read");
+        var area = nodes.OfType<TrayMenuSubmenu>().Single();
+        Assert.Equal("Mum & Dad's", area.Text);
+        Assert.Contains(area.Items.OfType<TrayMenuItem>(), i => i.Text == "Wake & Read");
     }
 
     [Fact]
     public void The_apps_own_ampersand_label_is_verbatim_too()
     {
-        var nodes = TrayMenuModel.Build(isConnected: true, SampleRooms());
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
 
         Assert.Contains("Refresh rooms & scenes", LabelsOf(nodes));
     }

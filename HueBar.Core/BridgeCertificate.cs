@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace HueBar.Core;
@@ -130,7 +131,22 @@ public sealed class BridgeCertificateValidator
         if (_verificationTimeUtc is { } when)
             chain.ChainPolicy.VerificationTime = when;
 
-        return chain.Build(certificate);
+        try
+        {
+            return chain.Build(certificate);
+        }
+        catch (CryptographicException)
+        {
+            // Build does not always answer with a boolean: it throws when the chain engine cannot
+            // make sense of what it was given. An attacker naming their own root exactly as
+            // Signify's — subject "root-bridge" — produces that, because the offered certificate
+            // then collides by name with a trust anchor.
+            //
+            // Fail closed. An unbuildable chain is not a trusted one, and this runs inside the TLS
+            // callback, where an escaping exception becomes an opaque handshake failure with
+            // nothing to explain it.
+            return false;
+        }
     }
 
     /// <summary>

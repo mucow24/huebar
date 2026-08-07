@@ -18,12 +18,11 @@ public class EndToEndPairingTests
     /// <summary>Stands in for Signify's root: the client is given this and nothing else.</summary>
     private static X509Certificate2 HueRoot() => TestCertificates.CreateEcRoot("root-bridge");
 
-    private static (HueClient, BridgeTrustRegistry) ClientTrusting(X509Certificate2 root)
+    private static (HttpClient, BridgeTrustRegistry) TransportTrusting(X509Certificate2 root)
     {
         var registry = new BridgeTrustRegistry();
-        var client = new HueClient(
-            BridgeHttp.CreateClient(registry, new BridgeCertificateValidator([root])));
-        return (client, registry);
+        var http = BridgeHttp.CreateClient(registry, new BridgeCertificateValidator([root]));
+        return (http, registry);
     }
 
     [Fact]
@@ -31,7 +30,7 @@ public class EndToEndPairingTests
     {
         using var root = HueRoot();
         await using var bridge = FakeBridge.Start(root, BridgeId);
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
         var settings = new AppSettings();
 
         // 1. The user types an address. Nothing is known about it yet.
@@ -39,7 +38,7 @@ public class EndToEndPairingTests
 
         // 2. Pairing. This is the first TLS handshake, and it has to survive the certificate check
         //    with no pinned id to check against.
-        var pairing = await client.PairAsync(bridge.Address);
+        var pairing = await HueClient.Unauthenticated(http).PairAsync(bridge.Address);
         Assert.True(pairing.Success);
 
         // 3. The certificate named a bridge on the way through.
@@ -47,13 +46,15 @@ public class EndToEndPairingTests
         Assert.Equal(BridgeId, presented);
 
         // 4. The bridge's own account of itself, over the same validated connection.
-        var config = await client.GetBridgeConfigAsync(bridge.Address, pairing.Username!);
-        Assert.Equal(BridgeId, config!.BridgeId);
+        var hue = new HueClient(http, bridge.Address, pairing.Username!);
+        Assert.Equal(BridgeId, await hue.GetBridgeIdAsync());
 
         // 5. The two agree, so the identity is settled and saved.
-        var identity = BridgeDirectory.ResolveIdentity(presented, config.BridgeId, bridge.Address);
+        var identity = BridgeDirectory.ResolveIdentity(
+            presented, await hue.GetBridgeIdAsync(), bridge.Address);
         Assert.Equal(BridgeIdentityOutcome.Agreed, identity.Outcome);
-        BridgeDirectory.Remember(settings, trust, identity.Id, bridge.Address, pairing.Username!, config.Name);
+        BridgeDirectory.Remember(
+            settings, trust, identity.Id, bridge.Address, pairing.Username!, await hue.GetBridgeNameAsync());
         trust.EndFirstUse(bridge.Address);
 
         // 6. Pinned, and the relaxation is gone.
@@ -69,19 +70,19 @@ public class EndToEndPairingTests
         // ever opened here: this is purely the pinned path.
         using var root = HueRoot();
         await using var bridge = FakeBridge.Start(root, BridgeId);
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
         trust.Pin(bridge.Address, BridgeId);
 
-        var groups = await client.GetGroupsAsync(bridge.Address, "KEY");
-        var scenes = await client.GetScenesAsync(bridge.Address, "KEY");
-        var rooms = RoomSceneMapper.BuildRooms(groups, scenes);
+        var hue = new HueClient(http, bridge.Address, "KEY");
+        var areas = AreaMapper.BuildAreas(
+            await hue.GetRoomsAsync(), await hue.GetZonesAsync(), await hue.GetScenesAsync());
 
         // The exact shape the tray menu is built from.
-        Assert.Equal(["Hallway", "Lounge"], rooms.Select(r => r.Name));
-        Assert.Equal(["Bright", "Relax"], rooms.Single(r => r.Name == "Lounge").Scenes.Select(s => s.Name));
+        Assert.Equal(["Downstairs", "Hallway", "Lounge"], areas.Select(a => a.Name));
+        Assert.Equal(["Bright", "Relax"], areas.Single(a => a.Name == "Lounge").Scenes.Select(s => s.Name));
 
-        Assert.True(await client.ActivateSceneAsync(bridge.Address, "KEY", "1", "sRelax"));
-        Assert.True(await client.TurnGroupOffAsync(bridge.Address, "KEY", "1"));
+        Assert.True(await hue.RecallSceneAsync(FakeBridge.RelaxSceneId));
+        Assert.True(await hue.TurnGroupedLightOffAsync(FakeBridge.LoungeGroupedLightId));
     }
 
     [Fact]
@@ -91,18 +92,20 @@ public class EndToEndPairingTests
         // connection, projected through the menu model the tray actually renders.
         using var root = HueRoot();
         await using var bridge = FakeBridge.Start(root, BridgeId);
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
         trust.Pin(bridge.Address, BridgeId);
 
-        var rooms = RoomSceneMapper.BuildRooms(
-            await client.GetGroupsAsync(bridge.Address, "KEY"),
-            await client.GetScenesAsync(bridge.Address, "KEY"));
+        var hue = new HueClient(http, bridge.Address, "KEY");
+        var areas = AreaMapper.BuildAreas(
+            await hue.GetRoomsAsync(), await hue.GetZonesAsync(), await hue.GetScenesAsync());
 
-        var menu = TrayMenuModel.Build(isConnected: true, rooms);
+        var menu = TrayMenuModel.Build(isConnected: true, areas);
 
-        var lounge = Assert.IsType<TrayMenuSubmenu>(menu[1]);
-        Assert.Equal("Lounge", lounge.Text);
+        // By name, not by index: the fake bridge serves a zone as well as two rooms, and they
+        // interleave alphabetically. An index here would pin the sort order of unrelated fixtures.
+        var lounge = menu.OfType<TrayMenuSubmenu>().Single(s => s.Text == "Lounge");
         Assert.Contains(lounge.Items.OfType<TrayMenuItem>(), i => i.Text == "Relax");
+        Assert.Contains(menu.OfType<TrayMenuSubmenu>(), s => s.Text == "Downstairs");
     }
 
     [Fact]
@@ -113,11 +116,11 @@ public class EndToEndPairingTests
         using var realRoot = HueRoot();
         using var impostorRoot = TestCertificates.CreateEcRoot("root-bridge");
         await using var impostor = FakeBridge.Start(impostorRoot, BridgeId);
-        var (client, trust) = ClientTrusting(realRoot);
+        var (http, trust) = TransportTrusting(realRoot);
 
         trust.BeginFirstUse(impostor.Address);
 
-        await Assert.ThrowsAnyAsync<Exception>(() => client.PairAsync(impostor.Address));
+        await Assert.ThrowsAnyAsync<Exception>(() => HueClient.Unauthenticated(http).PairAsync(impostor.Address));
         Assert.Null(trust.ObservedIdFor(impostor.Address));
         Assert.Equal(
             BridgeRejection.NotAGenuineBridge,
@@ -131,11 +134,11 @@ public class EndToEndPairingTests
         // failure has to be legible enough that the user knows to forget and re-pair.
         using var root = HueRoot();
         await using var replacement = FakeBridge.Start(root, "001788FFFEAAAAAA");
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
         trust.Pin(replacement.Address, BridgeId);
 
         await Assert.ThrowsAnyAsync<Exception>(
-            () => client.GetGroupsAsync(replacement.Address, "KEY"));
+            () => new HueClient(http, replacement.Address, "KEY").GetRoomsAsync());
 
         var described = BridgeHttp.DescribeLastRejection(trust, replacement.Address);
         Assert.Contains("001788FFFEAAAAAA", described!);
@@ -150,56 +153,29 @@ public class EndToEndPairingTests
         using var root = HueRoot();
         await using var bridge = FakeBridge.Start(root, BridgeId);
         bridge.ReportedBridgeId = "001788FFFEAAAAAA";
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
 
         trust.BeginFirstUse(bridge.Address);
-        var pairing = await client.PairAsync(bridge.Address);
-        var config = await client.GetBridgeConfigAsync(bridge.Address, pairing.Username!);
+        var pairing = await HueClient.Unauthenticated(http).PairAsync(bridge.Address);
+        var hue = new HueClient(http, bridge.Address, pairing.Username!);
 
         var identity = BridgeDirectory.ResolveIdentity(
-            trust.ObservedIdFor(bridge.Address), config!.BridgeId, bridge.Address);
+            trust.ObservedIdFor(bridge.Address), await hue.GetBridgeIdAsync(), bridge.Address);
 
         Assert.Equal(BridgeIdentityOutcome.Disagreed, identity.Outcome);
         Assert.Equal(BridgeId, identity.PresentedId);
         Assert.Equal("001788FFFEAAAAAA", identity.ReportedId);
     }
 
-    [Fact]
-    public async Task A_bridge_issued_through_an_intermediate_connects_over_a_real_handshake()
-    {
-        // Proves the outcome — a bridge issued through an intermediate is reachable — but not the
-        // mechanism. Windows caches intermediates it sees during a handshake, so the freshly built
-        // chain can find one in the OS store whether or not it was passed in; removing the threading
-        // in BridgeHttp does not make this fail. That cache is exactly why the threading exists: it
-        // turns "works if the platform happened to keep a copy" into something deterministic and
-        // portable. BridgeCertificateValidatorTests covers the mechanism directly, on certificates
-        // no handshake has ever seen.
-        using var root = HueRoot();
-        using var intermediate = TestCertificates.CreateIntermediate(root, "Hue Issuing CA 01");
-        await using var bridge = FakeBridge.Start(intermediate, BridgeId, intermediate);
-        var (client, trust) = ClientTrusting(root);
-        trust.Pin(bridge.Address, BridgeId);
-
-        var groups = await client.GetGroupsAsync(bridge.Address, "KEY");
-
-        Assert.Equal("Lounge", groups["1"].Name);
-    }
-
-    [Fact]
-    public async Task An_intermediate_chain_to_an_untrusted_root_is_still_refused()
-    {
-        // Sending a full chain must not become a way to supply your own trust. The path still has
-        // to end at an anchor the client was configured with.
-        using var realRoot = HueRoot();
-        using var attackerRoot = TestCertificates.CreateEcRoot("root-bridge");
-        using var attackerIntermediate = TestCertificates.CreateIntermediate(attackerRoot, "Hue Issuing CA 01");
-        await using var bridge = FakeBridge.Start(
-            attackerIntermediate, BridgeId, attackerIntermediate, attackerRoot);
-        var (client, trust) = ClientTrusting(realRoot);
-        trust.Pin(bridge.Address, BridgeId);
-
-        await Assert.ThrowsAnyAsync<Exception>(() => client.GetGroupsAsync(bridge.Address, "KEY"));
-    }
+    // Issuance through an intermediate is covered in BridgeCertificateValidatorTests, not here.
+    // Two end-to-end attempts lived at this spot and were removed deliberately. They could not
+    // isolate what they claimed to: Windows caches intermediates seen during a handshake, so the
+    // client's rebuilt chain finds one whether or not the server offered it — stripping the
+    // threading in BridgeHttp did not make them fail. Standing them up also requires the *server*
+    // to build a chain for its own certificate against a root that exists in no machine store,
+    // which is a fact about the test harness rather than about HueBar. The unit tests prove the
+    // behaviour directly, on certificates no handshake has touched, and they demonstrably fail
+    // when the mechanism is broken.
 
     [Fact]
     public async Task An_unpaired_address_is_refused_outright()
@@ -208,9 +184,9 @@ public class EndToEndPairingTests
         // which a Hue certificate can never satisfy. Fails closed, which is the point.
         using var root = HueRoot();
         await using var bridge = FakeBridge.Start(root, BridgeId);
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
 
-        await Assert.ThrowsAnyAsync<Exception>(() => client.GetGroupsAsync(bridge.Address, "KEY"));
+        await Assert.ThrowsAnyAsync<Exception>(() => new HueClient(http, bridge.Address, "KEY").GetRoomsAsync());
         Assert.Equal(
             BridgeRejection.OrdinaryValidationFailed,
             trust.LastRejectionFor(bridge.Address)!.Reason);
@@ -225,10 +201,10 @@ public class EndToEndPairingTests
         using var root = HueRoot();
         await using var bridge = FakeBridge.Start(root, BridgeId);
         bridge.LinkButtonPressed = false;
-        var (client, trust) = ClientTrusting(root);
+        var (http, trust) = TransportTrusting(root);
         trust.BeginFirstUse(bridge.Address);
 
-        var result = await client.PairAsync(bridge.Address);
+        var result = await HueClient.Unauthenticated(http).PairAsync(bridge.Address);
 
         Assert.False(result.Success);
         Assert.True(result.LinkButtonNotPressed);

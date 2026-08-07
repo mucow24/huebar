@@ -17,6 +17,15 @@ public enum BridgeOnboardingResult
     TimedOut,
 }
 
+/// <summary>
+/// What a freshly paired bridge says about itself: its immutable id, and the name its owner gave
+/// it. Two fields because v2 keeps them on different resources — the id is on the bridge service,
+/// the name on the device that owns it — and pairing wants both in one step.
+/// </summary>
+/// <param name="BridgeId">Null when the bridge could not be asked; identity then rests on the
+/// certificate alone.</param>
+public sealed record BridgeDescription(string? BridgeId, string? Name);
+
 /// <param name="Bridge">The saved entry, on success only.</param>
 /// <param name="PresentedId">Bridge id from the certificate, when one was seen.</param>
 /// <param name="ReportedId">Bridge id from <c>/config</c>, when it answered.</param>
@@ -48,14 +57,14 @@ public static class BridgeOnboarding
 {
     /// <param name="attemptPair">One pairing attempt against <paramref name="address"/> — normally
     /// <c>ip =&gt; client.PairAsync(ip, ct)</c>.</param>
-    /// <param name="fetchConfig">Reads the bridge's <c>/config</c> with the freshly issued key.</param>
+    /// <param name="describeBridge">Asks the bridge who it is, using the freshly issued key.</param>
     /// <param name="waitBetweenAttempts">Awaited between attempts; injectable so tests do not sleep.</param>
     public static async Task<BridgeOnboardingReport> RunAsync(
         AppSettings settings,
         BridgeTrustRegistry trust,
         string address,
         Func<CancellationToken, Task<PairResult>> attemptPair,
-        Func<string, CancellationToken, Task<BridgeConfig?>> fetchConfig,
+        Func<string, CancellationToken, Task<BridgeDescription>> describeBridge,
         Func<CancellationToken, Task> waitBetweenAttempts,
         CancellationToken ct)
     {
@@ -83,8 +92,8 @@ public static class BridgeOnboarding
             // and named itself. That name was recorded on the way through.
             var presentedId = trust.ObservedIdFor(address);
 
-            var config = await fetchConfig(username, ct);
-            var identity = BridgeDirectory.ResolveIdentity(presentedId, config?.BridgeId, address);
+            var described = await describeBridge(username, ct);
+            var identity = BridgeDirectory.ResolveIdentity(presentedId, described.BridgeId, address);
 
             if (identity.Outcome == BridgeIdentityOutcome.Disagreed)
                 return new BridgeOnboardingReport(
@@ -93,7 +102,7 @@ public static class BridgeOnboarding
                     ReportedId: identity.ReportedId);
 
             var entry = BridgeDirectory.Remember(
-                settings, trust, identity.Id, address, username, config?.Name);
+                settings, trust, identity.Id, address, username, described.Name);
 
             return new BridgeOnboardingReport(
                 BridgeOnboardingResult.Connected,

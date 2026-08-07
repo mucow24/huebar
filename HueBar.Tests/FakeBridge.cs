@@ -148,7 +148,7 @@ internal sealed class FakeBridge : IAsyncDisposable
         }
     }
 
-    /// <summary>"GET /api/KEY/groups HTTP/1.1" → "GET /api/KEY/groups".</summary>
+    /// <summary>"GET /clip/v2/resource/room HTTP/1.1" → "GET /clip/v2/resource/room".</summary>
     private static string RequestLine(string request)
     {
         var firstLine = request.Split("\r\n")[0];
@@ -156,42 +156,117 @@ internal sealed class FakeBridge : IAsyncDisposable
         return parts.Length >= 2 ? $"{parts[0]} {parts[1]}" : firstLine;
     }
 
+    // Ids are fixed rather than generated so tests can assert against them by name. The shapes
+    // below follow payloads captured from a real bridge: rooms reference devices, zones reference
+    // lights, both carry exactly one grouped_light service, and every response is the same
+    // {"errors":[],"data":[...]} envelope.
+    public const string LoungeId = "11111111-1111-1111-1111-111111111111";
+    public const string HallwayId = "22222222-2222-2222-2222-222222222222";
+    public const string DownstairsZoneId = "33333333-3333-3333-3333-333333333333";
+    public const string LoungeGroupedLightId = "aaaaaaaa-1111-1111-1111-111111111111";
+    public const string HallwayGroupedLightId = "aaaaaaaa-2222-2222-2222-222222222222";
+    public const string ZoneGroupedLightId = "aaaaaaaa-3333-3333-3333-333333333333";
+    public const string RelaxSceneId = "bbbbbbbb-1111-1111-1111-111111111111";
+    public const string BrightSceneId = "bbbbbbbb-2222-2222-2222-222222222222";
+    public const string NightlightSceneId = "bbbbbbbb-3333-3333-3333-333333333333";
+    public const string ZoneSceneId = "bbbbbbbb-4444-4444-4444-444444444444";
+    public const string BridgeDeviceId = "cccccccc-1111-1111-1111-111111111111";
+
+    /// <summary>The name reported for the bridge's owning device.</summary>
+    public string ReportedName { get; set; } = "Fake Bridge";
+
+    /// <summary>When set, every CLIP v2 read answers with this in <c>errors</c> and no data —
+    /// v2's only failure shape, and the one an unauthorized key produces.</summary>
+    public string? FailReadsWith { get; set; }
+
     private string Respond(string requestLine)
     {
         lock (Requests)
             Requests.Add(requestLine);
 
-        var path = requestLine.Split(' ').ElementAtOrDefault(1) ?? "";
+        var parts = requestLine.Split(' ');
+        var method = parts.ElementAtOrDefault(0) ?? "";
+        var path = parts.ElementAtOrDefault(1) ?? "";
 
-        // Pairing: POST /api
-        if (requestLine.StartsWith("POST /api", StringComparison.Ordinal) && path == "/api")
+        // Pairing is still minted at POST /api — Signify kept the old endpoint as the v2 onboarding
+        // route — so this one response is genuinely v1-shaped.
+        if (method == "POST" && path == "/api")
             return LinkButtonPressed
                 ? $$"""[ { "success": { "username": "{{IssuedKey}}" } } ]"""
                 : """[ { "error": { "type": 101, "address": "", "description": "link button not pressed" } } ]""";
 
-        if (path.EndsWith("/config", StringComparison.Ordinal))
-            return $$"""
-            { "name": "Fake Bridge", "bridgeid": "{{ReportedBridgeId}}", "apiversion": "1.62.0" }
-            """;
+        const string v2 = "/clip/v2/resource/";
+        if (!path.StartsWith(v2, StringComparison.Ordinal))
+            return Errors("resource not available");
 
-        if (path.EndsWith("/groups", StringComparison.Ordinal))
-            return """
-            { "1": { "name": "Lounge", "type": "Room", "class": "Living room", "lights": ["1","2"] },
-              "2": { "name": "Hallway", "type": "Room", "class": "Hallway", "lights": ["3"] } }
-            """;
+        var resource = path[v2.Length..];
 
-        if (path.EndsWith("/scenes", StringComparison.Ordinal))
-            return """
-            { "sRelax": { "name": "Relax", "type": "GroupScene", "group": "1" },
-              "sBright": { "name": "Bright", "type": "GroupScene", "group": "1" },
-              "sNight":  { "name": "Nightlight", "type": "GroupScene", "group": "2" } }
-            """;
+        // A write answers with a reference to what it touched, not with the resource itself.
+        if (method == "PUT")
+        {
+            var id = resource.Split('/').ElementAtOrDefault(1) ?? "";
+            var rtype = resource.Split('/').ElementAtOrDefault(0) ?? "";
+            return $$"""{"errors":[],"data":[{"rid":"{{id}}","rtype":"{{rtype}}"}]}""";
+        }
 
-        if (path.EndsWith("/action", StringComparison.Ordinal))
-            return """[ { "success": { "/groups/1/action/scene": "sRelax" } } ]""";
+        if (FailReadsWith is { } failure)
+            return Errors(failure);
 
-        return """[ { "error": { "type": 3, "address": "/", "description": "resource not available" } } ]""";
+        return resource switch
+        {
+            "bridge" => $$"""
+                {"errors":[],"data":[{"id":"ffffffff-0000-0000-0000-000000000000",
+                "bridge_id":"{{ReportedBridgeId}}",
+                "owner":{"rid":"{{BridgeDeviceId}}","rtype":"device"},"type":"bridge"}]}
+                """,
+
+            $"device/{BridgeDeviceId}" => $$"""
+                {"errors":[],"data":[{"id":"{{BridgeDeviceId}}",
+                "metadata":{"name":"{{ReportedName}}","archetype":"bridge_v2"},"type":"device"}]}
+                """,
+
+            "room" => $$"""
+                {"errors":[],"data":[
+                  {"id":"{{LoungeId}}","id_v1":"/groups/1",
+                   "children":[{"rid":"d1","rtype":"device"}],
+                   "services":[{"rid":"{{LoungeGroupedLightId}}","rtype":"grouped_light"}],
+                   "metadata":{"name":"Lounge","archetype":"living_room"},"type":"room"},
+                  {"id":"{{HallwayId}}","id_v1":"/groups/2",
+                   "children":[{"rid":"d2","rtype":"device"}],
+                   "services":[{"rid":"{{HallwayGroupedLightId}}","rtype":"grouped_light"}],
+                   "metadata":{"name":"Hallway","archetype":"hallway"},"type":"room"}]}
+                """,
+
+            "zone" => $$"""
+                {"errors":[],"data":[
+                  {"id":"{{DownstairsZoneId}}","id_v1":"/groups/3",
+                   "children":[{"rid":"l1","rtype":"light"}],
+                   "services":[{"rid":"{{ZoneGroupedLightId}}","rtype":"grouped_light"}],
+                   "metadata":{"name":"Downstairs","archetype":"downstairs"},"type":"zone"}]}
+                """,
+
+            "scene" => $$"""
+                {"errors":[],"data":[
+                  {"id":"{{RelaxSceneId}}","metadata":{"name":"Relax"},
+                   "group":{"rid":"{{LoungeId}}","rtype":"room"},
+                   "status":{"active":"inactive"},"type":"scene"},
+                  {"id":"{{BrightSceneId}}","metadata":{"name":"Bright"},
+                   "group":{"rid":"{{LoungeId}}","rtype":"room"},
+                   "status":{"active":"inactive"},"type":"scene"},
+                  {"id":"{{NightlightSceneId}}","metadata":{"name":"Nightlight"},
+                   "group":{"rid":"{{HallwayId}}","rtype":"room"},
+                   "status":{"active":"inactive"},"type":"scene"},
+                  {"id":"{{ZoneSceneId}}","metadata":{"name":"Evening"},
+                   "group":{"rid":"{{DownstairsZoneId}}","rtype":"zone"},
+                   "status":{"active":"inactive"},"type":"scene"}]}
+                """,
+
+            _ => Errors("resource not available"),
+        };
     }
+
+    private static string Errors(string description) =>
+        $$"""{"errors":[{"description":"{{description}}"}],"data":[]}""";
 
     public async ValueTask DisposeAsync()
     {

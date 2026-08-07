@@ -37,6 +37,9 @@ internal static class TestCertificates
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(
             new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        // Windows links a chain through key identifiers. A CA without one is not a shape any real
+        // authority issues, and building a path to it fails in ways that look like a code bug.
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
 
         return request.CreateSelfSigned(NotBefore, NotAfter);
     }
@@ -52,6 +55,9 @@ internal static class TestCertificates
         var request = new CertificateRequest(
             $"CN={commonName}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(
+                issuer, includeKeyIdentifier: true, includeIssuerAndSerial: false));
 
         // A serial number is required and must differ per leaf; the value itself is irrelevant here.
         var serial = new byte[8];
@@ -77,6 +83,7 @@ internal static class TestCertificates
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(
             new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         return request.CreateSelfSigned(NotBefore, NotAfter);
     }
 
@@ -92,6 +99,10 @@ internal static class TestCertificates
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
         request.CertificateExtensions.Add(
             new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        request.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(
+                issuer, includeKeyIdentifier: true, includeIssuerAndSerial: false));
 
         var serial = new byte[8];
         RandomNumberGenerator.Fill(serial);
@@ -110,6 +121,9 @@ internal static class TestCertificates
         var request = new CertificateRequest(
             BridgeSubject(bridgeId), key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(
+                issuer, includeKeyIdentifier: true, includeIssuerAndSerial: false));
 
         var serial = new byte[8];
         RandomNumberGenerator.Fill(serial);

@@ -27,7 +27,10 @@ public sealed partial class SettingsWindow : Window
     private const int WidthDips = 540;
     private const int HeightDips = 640;
 
-    private readonly HueClient _hue;
+    /// <summary>The validating transport. Discovery and pairing run before any application key
+    /// exists, so this pane binds clients as it needs them rather than holding a credentialed
+    /// one.</summary>
+    private readonly HttpClient _http;
     private readonly AppSettings _settings;
 
     /// <summary>Shared with the app so a bridge paired here is trusted by the tray's client too,
@@ -36,9 +39,9 @@ public sealed partial class SettingsWindow : Window
 
     private CancellationTokenSource? _cts;
 
-    public SettingsWindow(HueClient hue, AppSettings settings, BridgeTrustRegistry trust)
+    public SettingsWindow(HttpClient http, AppSettings settings, BridgeTrustRegistry trust)
     {
-        _hue = hue;
+        _http = http;
         _settings = settings;
         _trust = trust;
 
@@ -197,7 +200,7 @@ public sealed partial class SettingsWindow : Window
         SetStatus("Searching for bridges on your network…");
         try
         {
-            var bridges = await _hue.DiscoverBridgesAsync();
+            var bridges = await HueClient.Unauthenticated(_http).DiscoverBridgesAsync();
             if (bridges.Count == 0)
             {
                 SetStatus("No bridges found automatically. Enter the bridge's IP address manually.");
@@ -244,8 +247,16 @@ public sealed partial class SettingsWindow : Window
                 _settings,
                 _trust,
                 ip,
-                ct => _hue.PairAsync(ip, ct: ct),
-                (username, ct) => _hue.GetBridgeConfigAsync(ip, username, ct),
+                ct => HueClient.Unauthenticated(_http).PairAsync(ip, ct: ct),
+                async (applicationKey, ct) =>
+                {
+                    // The key exists only from this point, so the client that asks the bridge who
+                    // it is has to be built here rather than passed in.
+                    var hue = new HueClient(_http, ip, applicationKey);
+                    return new BridgeDescription(
+                        await hue.GetBridgeIdAsync(ct),
+                        await hue.GetBridgeNameAsync(ct));
+                },
                 ct => Task.Delay(1500, ct),
                 _cts.Token);
 

@@ -19,15 +19,26 @@ public sealed class BridgeEntry
 
     public string BridgeIp { get; set; } = "";
 
-    /// <summary>The application key the bridge issued during pairing.</summary>
-    public string Username { get; set; } = "";
+    /// <summary>
+    /// The key the bridge issued during pairing, sent as the <c>hue-application-key</c> header on
+    /// every CLIP v2 call. The pairing endpoint calls it <c>username</c> on the wire; everywhere it
+    /// is stored or used, it is an application key.
+    /// </summary>
+    public string ApplicationKey { get; set; } = "";
 
-    /// <summary>Friendly name from the bridge's <c>/config</c>; may be null (then the IP is shown).</summary>
+    /// <summary>Friendly name the bridge's owner gave it; may be null (then the IP is shown).</summary>
     public string? Name { get; set; }
+
+    /// <summary>
+    /// Pre-v2 name for <see cref="ApplicationKey"/>. Present only so a settings file written before
+    /// the rename still deserializes; <see cref="AppSettings.Migrate"/> folds it across and nulls
+    /// it, so it is never written back. Not read anywhere else.
+    /// </summary>
+    public string? Username { get; set; }
 
     /// <summary>Has both the address and the key needed to talk to the bridge.</summary>
     [JsonIgnore]
-    public bool IsUsable => !string.IsNullOrWhiteSpace(BridgeIp) && !string.IsNullOrWhiteSpace(Username);
+    public bool IsUsable => !string.IsNullOrWhiteSpace(BridgeIp) && !string.IsNullOrWhiteSpace(ApplicationKey);
 
     /// <summary>What the settings list shows for this bridge: its name, or the IP if it has none.</summary>
     [JsonIgnore]
@@ -70,7 +81,7 @@ public sealed class AppSettings
     /// file) adopts its real bridge id in place rather than creating a duplicate. A null/blank
     /// <paramref name="name"/> leaves any existing name untouched.
     /// </summary>
-    public BridgeEntry AddOrUpdateBridge(string id, string ip, string username, string? name = null)
+    public BridgeEntry AddOrUpdateBridge(string id, string ip, string applicationKey, string? name = null)
     {
         var entry = Bridges.FirstOrDefault(b => b.Id == id)
                     ?? Bridges.FirstOrDefault(b => b.BridgeIp == ip);
@@ -82,7 +93,7 @@ public sealed class AppSettings
 
         entry.Id = id;
         entry.BridgeIp = ip;
-        entry.Username = username;
+        entry.ApplicationKey = applicationKey;
         if (!string.IsNullOrWhiteSpace(name))
             entry.Name = name;
 
@@ -167,11 +178,22 @@ public sealed class AppSettings
         if (Bridges.Count == 0 && !string.IsNullOrWhiteSpace(BridgeIp) && !string.IsNullOrWhiteSpace(Username))
         {
             var id = BridgeIp!; // legacy files carry no bridgeid; the IP is the stable-enough key
-            Bridges.Add(new BridgeEntry { Id = id, BridgeIp = BridgeIp!, Username = Username! });
+            Bridges.Add(new BridgeEntry { Id = id, BridgeIp = BridgeIp!, ApplicationKey = Username! });
             ActiveBridgeId = id;
         }
 
         BridgeIp = null;
         Username = null;
+
+        // Entries written before the rename carry the key under "Username". Fold each across so a
+        // settings file from a v1-era build keeps working — without this the key deserializes into
+        // a property nothing reads, every bridge looks unpaired, and the user is sent to press a
+        // link button they should never have needed to touch.
+        foreach (var bridge in Bridges)
+        {
+            if (string.IsNullOrWhiteSpace(bridge.ApplicationKey) && !string.IsNullOrWhiteSpace(bridge.Username))
+                bridge.ApplicationKey = bridge.Username!;
+            bridge.Username = null;
+        }
     }
 }

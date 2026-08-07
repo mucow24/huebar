@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -5,39 +6,46 @@ using System.Text.Json.Serialization.Metadata;
 namespace HueBar.Core;
 
 /// <summary>
-/// Thin async client for the Philips Hue local API v1 (CLIP over HTTPS). All calls are best-effort
-/// and surface failures as exceptions or typed results.
+/// Thin async client for the Philips Hue local API v2 (CLIP over HTTPS).
 ///
 /// <para>The transport is supplied rather than built here, because a bridge's certificate can only
 /// be judged against the bridge id expected at that address — see <see cref="BridgeHttp"/>.</para>
+///
+/// <para>The application key travels in a header, not the path, so it is state on the client rather
+/// than a parameter on every call. Pairing is the exception and takes an address directly: it runs
+/// before any key exists, which is the whole point of it.</para>
 /// </summary>
 public sealed class HueClient
 {
     private readonly HttpClient _http;
 
-    /// <summary>
-    /// The production constructor: builds a client that validates bridge certificates against
-    /// Signify's roots, consulting <paramref name="registry"/> for which bridge is expected where.
-    /// </summary>
-    public HueClient(BridgeTrustRegistry registry)
-        : this(BridgeHttp.CreateClient(registry))
-    {
-    }
+    /// <summary>Address of the bridge this client talks to. Host, or host:port.</summary>
+    public string Address { get; }
 
     /// <summary>
-    /// Takes an already-configured client. Tests use this to substitute the transport.
+    /// A client bound to one bridge and one application key.
     /// </summary>
-    /// <remarks>
-    /// There is deliberately no parameterless overload. One would have to invent an
-    /// <see cref="HttpClient"/>, and the only one available to invent is a bare one with no
-    /// certificate validation attached — which works perfectly against a real bridge while checking
-    /// nothing at all. Requiring the caller to supply either a registry or a client makes that
-    /// mistake a compile error instead of a silent downgrade.
-    /// </remarks>
-    public HueClient(HttpClient http)
+    public HueClient(HttpClient http, string address, string applicationKey)
     {
         _http = http;
+        Address = address;
+        ApplicationKey = applicationKey;
     }
+
+    private string ApplicationKey { get; }
+
+    /// <summary>
+    /// A client with no credentials, for the two operations that precede having any: cloud
+    /// discovery and pairing.
+    /// </summary>
+    public static HueClient Unauthenticated(HttpClient http) => new(http, address: "", applicationKey: "");
+
+    private const string BaseResourcePath = "/clip/v2/resource";
+
+    // ---- Discovery and pairing ------------------------------------------------
+    // Neither of these speaks v2. Discovery is a cloud endpoint that predates both APIs, and
+    // credentials are still minted at POST /api because Signify kept that as the v2 onboarding
+    // route. Everything below this section is CLIP v2.
 
     /// <summary>Cloud discovery. Returns an empty list on any failure (network, rate-limit, none found).</summary>
     public async Task<List<DiscoveredBridge>> DiscoverBridgesAsync(CancellationToken ct = default)
@@ -58,14 +66,13 @@ public sealed class HueClient
     /// pressed within ~30s beforehand; otherwise the bridge replies with error type 101 and
     /// <see cref="PairResult.LinkButtonNotPressed"/> is true (caller should retry).
     /// </summary>
-    public async Task<PairResult> PairAsync(string bridgeIp, string appName = "huebar", string deviceName = "windows", CancellationToken ct = default)
+    public async Task<PairResult> PairAsync(string address, string appName = "huebar", string deviceName = "windows", CancellationToken ct = default)
     {
-        var url = $"https://{bridgeIp}/api";
         var payload = JsonSerializer.Serialize(
             new HuePairRequest { DeviceType = $"{appName}#{deviceName}" },
             HueJsonContext.Default.HuePairRequest);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        using var resp = await _http.PostAsync(url, content, ct);
+        using var resp = await _http.PostAsync($"https://{address}/api", content, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
 
         var items = JsonSerializer.Deserialize(body, HueJsonContext.Default.ListHueApiResponse);
@@ -78,21 +85,18 @@ public sealed class HueClient
         return PairResult.Fail(-1, "Unexpected response from bridge.");
     }
 
+    // ---- CLIP v2 --------------------------------------------------------------
+
     /// <summary>
-    /// Best-effort fetch of the bridge's name and id from <c>GET /api/&lt;key&gt;/config</c>, used
-    /// to label and identify a freshly paired bridge. Returns null on any failure (a network error,
-    /// or the bridge returning an error array for a bad key) — enriching a bridge with a friendly
-    /// name must never block adding it.
+    /// The bridge's immutable id, used to pin its certificate and to key it in settings. Returns
+    /// null on any failure — identifying a bridge must never block adding one.
     /// </summary>
-    public async Task<BridgeConfig?> GetBridgeConfigAsync(string bridgeIp, string username, CancellationToken ct = default)
+    public async Task<string?> GetBridgeIdAsync(CancellationToken ct = default)
     {
         try
         {
-            var body = await _http.GetStringAsync($"https://{bridgeIp}/api/{username}/config", ct);
-            // A bad key makes the bridge return an error *array*; there is no config object to read.
-            if (body.TrimStart().StartsWith('['))
-                return null;
-            return JsonSerializer.Deserialize(body, HueJsonContext.Default.BridgeConfig);
+            var bridges = await GetAsync(HueJsonContext.Default.HueResponseHueBridgeResource, "bridge", ct);
+            return bridges.FirstOrDefault()?.BridgeId;
         }
         catch
         {
@@ -100,59 +104,114 @@ public sealed class HueClient
         }
     }
 
-    public async Task<Dictionary<string, HueGroup>> GetGroupsAsync(string bridgeIp, string username, CancellationToken ct = default)
+    /// <summary>
+    /// The bridge's user-set name, for labelling it in the settings list. Null on any failure.
+    /// </summary>
+    /// <remarks>
+    /// Two hops: the bridge resource is a service owned by a device, and the friendly name lives on
+    /// that device. v1 returned both from one <c>/config</c>; v2 separates the identity of a thing
+    /// from what the user called it.
+    /// </remarks>
+    public async Task<string?> GetBridgeNameAsync(CancellationToken ct = default)
     {
-        var body = await _http.GetStringAsync($"https://{bridgeIp}/api/{username}/groups", ct);
-        return ParseObjectOrThrow(body, HueJsonContext.Default.DictionaryStringHueGroup);
+        try
+        {
+            var bridges = await GetAsync(HueJsonContext.Default.HueResponseHueBridgeResource, "bridge", ct);
+            if (bridges.FirstOrDefault()?.Owner is not { Rtype: "device" } owner)
+                return null;
+
+            var devices = await GetAsync(HueJsonContext.Default.HueResponseHueDevice, $"device/{owner.Rid}", ct);
+            var name = devices.FirstOrDefault()?.Metadata.Name;
+            return string.IsNullOrWhiteSpace(name) ? null : name;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
-    public async Task<Dictionary<string, HueScene>> GetScenesAsync(string bridgeIp, string username, CancellationToken ct = default)
-    {
-        var body = await _http.GetStringAsync($"https://{bridgeIp}/api/{username}/scenes", ct);
-        return ParseObjectOrThrow(body, HueJsonContext.Default.DictionaryStringHueScene);
-    }
+    public Task<List<HueArea>> GetRoomsAsync(CancellationToken ct = default) =>
+        GetAsync(HueJsonContext.Default.HueResponseHueArea, "room", ct);
 
-    /// <summary>Recalls a scene onto a group. Returns true when the bridge acknowledges success.</summary>
-    public Task<bool> ActivateSceneAsync(string bridgeIp, string username, string groupId, string sceneId, CancellationToken ct = default)
-        => SendGroupActionAsync(bridgeIp, username, groupId, new HueGroupAction { Scene = sceneId }, ct);
+    public Task<List<HueArea>> GetZonesAsync(CancellationToken ct = default) =>
+        GetAsync(HueJsonContext.Default.HueResponseHueArea, "zone", ct);
 
-    /// <summary>Turns every light in a group (room/zone) off. Returns true on success.</summary>
-    public Task<bool> TurnGroupOffAsync(string bridgeIp, string username, string groupId, CancellationToken ct = default)
-        => SendGroupActionAsync(bridgeIp, username, groupId, new HueGroupAction { On = false }, ct);
+    public Task<List<HueSceneResource>> GetScenesAsync(CancellationToken ct = default) =>
+        GetAsync(HueJsonContext.Default.HueResponseHueSceneResource, "scene", ct);
 
     /// <summary>
-    /// PUTs an action object to /groups/&lt;id&gt;/action (e.g. {"scene":"..."} or {"on":false}).
-    /// Throws <see cref="HueApiException"/> if the bridge returns an error element.
+    /// Activates a scene. In v2 the scene is the thing addressed — it already knows its area and
+    /// its per-light settings — so no area id is involved.
     /// </summary>
-    private async Task<bool> SendGroupActionAsync(string bridgeIp, string username, string groupId, HueGroupAction action, CancellationToken ct)
+    public Task<bool> RecallSceneAsync(string sceneId, CancellationToken ct = default) =>
+        PutAsync(
+            $"scene/{sceneId}",
+            JsonSerializer.Serialize(new HueSceneRecall(), HueJsonContext.Default.HueSceneRecall),
+            ct);
+
+    /// <summary>
+    /// Switches an area off through its <c>grouped_light</c> service. That id comes from
+    /// <see cref="Area.GroupedLightId"/> and is not the area's own id.
+    /// </summary>
+    public Task<bool> TurnGroupedLightOffAsync(string groupedLightId, CancellationToken ct = default) =>
+        PutAsync(
+            $"grouped_light/{groupedLightId}",
+            JsonSerializer.Serialize(
+                new HueGroupedLightPut { On = new HueOnState { On = false } },
+                HueJsonContext.Default.HueGroupedLightPut),
+            ct);
+
+    // ---- Plumbing -------------------------------------------------------------
+
+    private async Task<List<T>> GetAsync<T>(JsonTypeInfo<HueResponse<T>> typeInfo, string resourcePath, CancellationToken ct)
     {
-        var url = $"https://{bridgeIp}/api/{username}/groups/{groupId}/action";
-        var payload = JsonSerializer.Serialize(action, HueJsonContext.Default.HueGroupAction);
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        using var resp = await _http.PutAsync(url, content, ct);
+        using var request = NewRequest(HttpMethod.Get, resourcePath);
+        using var resp = await _http.SendAsync(request, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
 
-        // Success shape: [{"success":{"/groups/<id>/action/<key>":<value>}}]
-        var items = JsonSerializer.Deserialize(body, HueJsonContext.Default.ListHueApiResponse);
-        var first = items is { Count: > 0 } ? items[0] : null;
-        if (first?.Error is { } error)
-            throw new HueApiException(error.Type, error.Description ?? "Bridge rejected the command.");
-        return resp.IsSuccessStatusCode && first?.Success is not null;
+        var parsed = JsonSerializer.Deserialize(body, typeInfo)
+                     ?? throw new HueApiException("Empty response from bridge.");
+        ThrowIfReported(parsed.Errors, resp);
+        return parsed.Data;
+    }
+
+    private async Task<bool> PutAsync(string resourcePath, string payload, CancellationToken ct)
+    {
+        using var request = NewRequest(HttpMethod.Put, resourcePath);
+        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var resp = await _http.SendAsync(request, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+
+        // A v2 write answers with a reference to what it touched: {"data":[{"rid","rtype"}]}.
+        var parsed = JsonSerializer.Deserialize(body, HueJsonContext.Default.HueResponseHueResourceReference);
+        if (parsed is null)
+            return false;
+
+        ThrowIfReported(parsed.Errors, resp);
+        return resp.IsSuccessStatusCode && parsed.Data.Count > 0;
+    }
+
+    private HttpRequestMessage NewRequest(HttpMethod method, string resourcePath)
+    {
+        var request = new HttpRequestMessage(method, $"https://{Address}{BaseResourcePath}/{resourcePath}");
+        request.Headers.TryAddWithoutValidation("hue-application-key", ApplicationKey);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
     }
 
     /// <summary>
-    /// Deserializes a JSON object payload. If the bridge instead returned an error array
-    /// (e.g. "unauthorized user"), throws a <see cref="HueApiException"/> rather than a raw
-    /// JSON exception, so callers can show a friendly message.
+    /// Turns a v2 <c>errors</c> array into an exception. v2 always answers with the envelope, so a
+    /// bad key or a missing resource arrives as a populated <c>errors</c> list rather than as a
+    /// differently-shaped body — there is nothing to sniff for.
     /// </summary>
-    private static T ParseObjectOrThrow<T>(string body, JsonTypeInfo<T> typeInfo)
+    private static void ThrowIfReported(List<HueErrorEntry> errors, HttpResponseMessage response)
     {
-        if (body.TrimStart().StartsWith('['))
-        {
-            var errors = JsonSerializer.Deserialize(body, HueJsonContext.Default.ListHueApiResponse);
-            var error = errors is { Count: > 0 } ? errors[0].Error : null;
-            throw new HueApiException(error?.Type ?? -1, error?.Description ?? "Bridge returned an error.");
-        }
-        return JsonSerializer.Deserialize(body, typeInfo) ?? throw new HueApiException(-1, "Empty response from bridge.");
+        if (errors.Count > 0)
+            throw new HueApiException(errors[0].Description ?? "Bridge returned an error.");
+
+        // No errors reported and no success status: the body told us nothing useful, so report the
+        // transport's verdict rather than pretending the call worked.
+        if (!response.IsSuccessStatusCode)
+            throw new HueApiException($"Bridge returned {(int)response.StatusCode} {response.ReasonPhrase}.");
     }
 }

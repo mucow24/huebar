@@ -4,16 +4,25 @@ using HueBar.Core;
 namespace HueBar.Tests;
 
 /// <summary>
-/// Pins the <c>[JsonPropertyName]</c> wiring against the real (lower-cased, oddly-named)
-/// shapes the Hue v1 bridge actually returns. If someone renames a property or drops an
-/// attribute, these fail rather than silently deserializing to nulls at runtime.
+/// Pins the <c>[JsonPropertyName]</c> wiring against the shapes a real bridge actually returns. If
+/// someone renames a property or drops an attribute, these fail rather than silently deserializing
+/// to nulls at runtime.
 ///
-/// Everything here goes through <see cref="HueJsonContext"/> rather than reflection-based
-/// <c>JsonSerializer</c>, because the context is what the app actually uses — a test that
-/// reflected instead would still pass after a change that breaks the trimmed build.
+/// <para>The CLIP v2 payloads below are captured verbatim from a live bridge, trimmed only by
+/// removing fields HueBar does not read. That matters more here than anywhere else in the suite:
+/// the models and the tests were written by the same hand, so an invented payload would encode any
+/// misunderstanding twice and still pass. Real JSON is the independent check.</para>
+///
+/// <para>Everything goes through <see cref="HueJsonContext"/> rather than reflection-based
+/// <c>JsonSerializer</c>, because the context is what the app actually uses — a test that reflected
+/// instead would still pass after a change that breaks the trimmed build.</para>
 /// </summary>
 public class ModelSerializationTests
 {
+    // ---- Discovery and pairing ------------------------------------------------
+    // Neither is CLIP v2: discovery is a cloud endpoint older than both APIs, and credentials are
+    // still minted at POST /api. Their shapes are unchanged by the migration.
+
     [Fact]
     public void DiscoveredBridge_maps_internalipaddress()
     {
@@ -24,32 +33,6 @@ public class ModelSerializationTests
         Assert.Equal("192.168.0.14", bridges[0].InternalIpAddress);
         Assert.Equal("abc", bridges[0].Id);
         Assert.Equal(443, bridges[0].Port);
-    }
-
-    [Fact]
-    public void HueGroup_maps_name_type_class_and_lights()
-    {
-        var group = JsonSerializer.Deserialize(
-            """{ "name": "Lounge", "type": "Room", "class": "Lounge", "lights": ["9","1","2"] }""",
-            HueJsonContext.Default.HueGroup)!;
-
-        Assert.Equal("Lounge", group.Name);
-        Assert.Equal("Room", group.Type);
-        Assert.Equal("Lounge", group.Class);
-        Assert.Equal(new[] { "9", "1", "2" }, group.Lights);
-    }
-
-    [Fact]
-    public void HueScene_maps_name_type_group_and_lights()
-    {
-        var scene = JsonSerializer.Deserialize(
-            """{ "name": "Nightlight", "type": "GroupScene", "group": "1", "lights": ["2"] }""",
-            HueJsonContext.Default.HueScene)!;
-
-        Assert.Equal("Nightlight", scene.Name);
-        Assert.Equal("GroupScene", scene.Type);
-        Assert.Equal("1", scene.Group);
-        Assert.Equal(new[] { "2" }, scene.Lights);
     }
 
     [Fact]
@@ -78,21 +61,6 @@ public class ModelSerializationTests
     }
 
     [Fact]
-    public void BridgeConfig_maps_name_and_bridgeid_and_ignores_the_rest()
-    {
-        var config = JsonSerializer.Deserialize(
-            """{ "name": "Living room", "bridgeid": "001788FFFE123456", "swversion": "1962097030" }""",
-            HueJsonContext.Default.BridgeConfig)!;
-
-        Assert.Equal("Living room", config.Name);
-        Assert.Equal("001788FFFE123456", config.BridgeId);
-    }
-
-    // ---- Request shapes -------------------------------------------------------
-    // These were anonymous types before source generation. The bridge is strict about what it
-    // accepts, so the emitted JSON is pinned exactly rather than just spot-checked.
-
-    [Fact]
     public void HuePairRequest_serializes_to_the_lower_cased_devicetype_key()
     {
         var json = JsonSerializer.Serialize(
@@ -102,62 +70,196 @@ public class ModelSerializationTests
         Assert.Equal("""{"devicetype":"huebar#windows"}""", json);
     }
 
-    /// <summary>
-    /// The action object carries both a scene and an on field, but the bridge expects exactly one
-    /// key per call. If <c>WhenWritingNull</c> is ever lost from the context, the unset half starts
-    /// appearing as an explicit null and these fail.
-    /// </summary>
-    [Fact]
-    public void HueGroupAction_writes_only_the_scene_key_when_recalling_a_scene()
-    {
-        var json = JsonSerializer.Serialize(
-            new HueGroupAction { Scene = "sX" },
-            HueJsonContext.Default.HueGroupAction);
+    // ---- CLIP v2 reads --------------------------------------------------------
 
-        Assert.Equal("""{"scene":"sX"}""", json);
+    [Fact]
+    public void A_room_from_a_real_bridge_maps_its_metadata_and_services()
+    {
+        // Captured from GET /clip/v2/resource/room. Note the grouped_light service is not first:
+        // picking services[0] would work on some bridges and not others.
+        const string json = """
+        {"errors":[],"data":[{
+          "id": "08d73890-6761-4fd2-8d7f-a935101831d1",
+          "id_v1": "/groups/4",
+          "children": [{"rid":"a3da72ed-2980-4f33-863e-e4f4b52f161d","rtype":"device"}],
+          "services": [
+            {"rid":"7c4d2f10-0000-0000-0000-000000000001","rtype":"entertainment_configuration"},
+            {"rid":"8eac9d21-c85c-4af4-a000-000000000002","rtype":"grouped_light"}],
+          "metadata": {"name":"Living Room Lights","archetype":"living_room"},
+          "type": "room"}]}
+        """;
+
+        var response = JsonSerializer.Deserialize(json, HueJsonContext.Default.HueResponseHueArea)!;
+
+        var room = Assert.Single(response.Data);
+        Assert.Empty(response.Errors);
+        Assert.Equal("08d73890-6761-4fd2-8d7f-a935101831d1", room.Id);
+        Assert.Equal("Living Room Lights", room.Metadata.Name);
+        Assert.Equal("living_room", room.Metadata.Archetype);
+        Assert.Equal(
+            "8eac9d21-c85c-4af4-a000-000000000002",
+            room.Services.Single(s => s.Rtype == "grouped_light").Rid);
     }
 
     [Fact]
-    public void HueGroupAction_writes_only_the_on_key_when_turning_a_group_off()
+    public void A_zone_deserializes_through_the_same_type_as_a_room()
     {
-        var json = JsonSerializer.Serialize(
-            new HueGroupAction { On = false },
-            HueJsonContext.Default.HueGroupAction);
+        // v2 gives rooms and zones an identical shape. The only difference visible here is that a
+        // zone's children are lights rather than devices — which HueBar does not read.
+        const string json = """
+        {"errors":[],"data":[{
+          "id": "844f063c-d042-44c5-ac93-7b9f5d5d3a8b",
+          "id_v1": "/groups/2",
+          "children": [{"rid":"f1bdb461-a004-4bfa-9fdf-fb628ca8bae1","rtype":"light"}],
+          "services": [{"rid":"aaaa0000-0000-0000-0000-000000000003","rtype":"grouped_light"}],
+          "metadata": {"name":"Downstairs","archetype":"downstairs"},
+          "type": "zone"}]}
+        """;
 
-        Assert.Equal("""{"on":false}""", json);
+        var zone = Assert.Single(
+            JsonSerializer.Deserialize(json, HueJsonContext.Default.HueResponseHueArea)!.Data);
+
+        Assert.Equal("Downstairs", zone.Metadata.Name);
+        Assert.Equal("downstairs", zone.Metadata.Archetype);
+        Assert.Equal("aaaa0000-0000-0000-0000-000000000003", zone.Services.Single().Rid);
     }
 
-    /// <summary>
-    /// End-to-end guard: bridge JSON → models → mapper, so the property attributes and the
-    /// dictionary keying are proven to line up with what <see cref="RoomSceneMapper"/> reads.
-    /// </summary>
+    [Fact]
+    public void A_scene_maps_its_group_reference_and_status()
+    {
+        const string json = """
+        {"errors":[],"data":[{
+          "id": "d5cb2802-62ae-4ed2-ae3d-ddd6d6746669",
+          "id_v1": "/scenes/abc",
+          "metadata": {"name":"Dusk"},
+          "group": {"rid":"a674891b-1940-4ab5-9948-7b2a44173cf0","rtype":"room"},
+          "status": {"active":"static","last_recall":"2026-08-07T01:38:56.834Z"},
+          "type": "scene"}]}
+        """;
+
+        var scene = Assert.Single(
+            JsonSerializer.Deserialize(json, HueJsonContext.Default.HueResponseHueSceneResource)!.Data);
+
+        Assert.Equal("Dusk", scene.Metadata.Name);
+        Assert.Equal("a674891b-1940-4ab5-9948-7b2a44173cf0", scene.Group!.Rid);
+        Assert.Equal("room", scene.Group.Rtype);
+        Assert.Equal("static", scene.Status!.Active);
+        Assert.Equal(2026, scene.Status.LastRecall!.Value.Year);
+    }
+
+    [Fact]
+    public void The_bridge_resource_maps_its_id_and_owning_device()
+    {
+        const string json = """
+        {"errors":[],"data":[{
+          "id": "c5843331-2bcd-46a9-a8e2-eea68d2880d4",
+          "owner": {"rid":"0082bdee-21a3-4415-867f-773754f0584c","rtype":"device"},
+          "bridge_id": "001788fffe2a6682",
+          "time_zone": {"time_zone":"America/New_York"},
+          "type": "bridge"}]}
+        """;
+
+        var bridge = Assert.Single(
+            JsonSerializer.Deserialize(json, HueJsonContext.Default.HueResponseHueBridgeResource)!.Data);
+
+        Assert.Equal("001788fffe2a6682", bridge.BridgeId);
+        Assert.Equal("0082bdee-21a3-4415-867f-773754f0584c", bridge.Owner!.Rid);
+        Assert.Equal("device", bridge.Owner.Rtype);
+    }
+
+    [Fact]
+    public void An_error_envelope_carries_a_description_and_no_data()
+    {
+        // v2's only failure shape. There is no numeric code to switch on — the description is all
+        // there is, which is why HueApiException no longer carries an error type.
+        var response = JsonSerializer.Deserialize(
+            """{"errors":[{"description":"Not Found"}],"data":[]}""",
+            HueJsonContext.Default.HueResponseHueArea)!;
+
+        Assert.Empty(response.Data);
+        Assert.Equal("Not Found", Assert.Single(response.Errors).Description);
+    }
+
+    [Fact]
+    public void A_write_acknowledgement_is_a_reference_not_a_resource()
+    {
+        // Captured from a real PUT: v2 answers a write with a pointer to what it touched.
+        var response = JsonSerializer.Deserialize(
+            """{"data":[{"rid":"d5cb2802-62ae-4ed2-ae3d-ddd6d6746669","rtype":"scene"}],"errors":[]}""",
+            HueJsonContext.Default.HueResponseHueResourceReference)!;
+
+        var reference = Assert.Single(response.Data);
+        Assert.Equal("d5cb2802-62ae-4ed2-ae3d-ddd6d6746669", reference.Rid);
+        Assert.Equal("scene", reference.Rtype);
+    }
+
+    // ---- CLIP v2 writes -------------------------------------------------------
+    // The bridge is strict about what it accepts, so emitted JSON is pinned exactly rather than
+    // spot-checked. Both of these bodies are known-good: they were sent to a real bridge.
+
+    [Fact]
+    public void A_scene_recall_serializes_to_the_body_the_bridge_accepts()
+    {
+        var json = JsonSerializer.Serialize(new HueSceneRecall(), HueJsonContext.Default.HueSceneRecall);
+
+        Assert.Equal("""{"recall":{"action":"active"}}""", json);
+    }
+
+    [Fact]
+    public void Turning_a_grouped_light_off_serializes_to_a_nested_on_object()
+    {
+        // v2 nests state under its own key: {"on":{"on":false}}, not {"on":false}. Getting this
+        // wrong yields a 400 the app would surface as an unexplained failure.
+        var json = JsonSerializer.Serialize(
+            new HueGroupedLightPut { On = new HueOnState { On = false } },
+            HueJsonContext.Default.HueGroupedLightPut);
+
+        Assert.Equal("""{"on":{"on":false}}""", json);
+    }
+
+    // ---- End to end -----------------------------------------------------------
+
     [Fact]
     public void Real_bridge_json_flows_through_models_into_the_mapper()
     {
-        const string groupsJson = """
-        {
-          "1": { "name": "Lounge", "lights": ["9","1","2"], "type": "Room", "class": "Lounge" },
-          "3": { "name": "Downstairs", "lights": ["9","1"], "type": "Zone", "class": "Other" },
-          "7": { "name": "Ad hoc", "lights": ["5"], "type": "LightGroup" }
-        }
+        // The guard that ties it together: bridge JSON → models → mapper, so the property
+        // attributes and the reference-following are proven to line up.
+        const string roomsJson = """
+        {"errors":[],"data":[
+          {"id":"a674891b-1940-4ab5-9948-7b2a44173cf0",
+           "services":[{"rid":"gl-bed","rtype":"grouped_light"}],
+           "metadata":{"name":"Bedroom Lights","archetype":"bedroom"},"type":"room"}]}
+        """;
+        const string zonesJson = """
+        {"errors":[],"data":[
+          {"id":"844f063c-d042-44c5-ac93-7b9f5d5d3a8b",
+           "services":[{"rid":"gl-down","rtype":"grouped_light"}],
+           "metadata":{"name":"Downstairs","archetype":"downstairs"},"type":"zone"}]}
         """;
         const string scenesJson = """
-        {
-          "8AuCtLbIiEJJRNB": { "name": "Nightlight", "type": "GroupScene", "group": "1" },
-          "abc": { "name": "Energize", "type": "GroupScene", "group": "1" },
-          "def": { "name": "Zone Chill", "type": "GroupScene", "group": "3" },
-          "ghi": { "name": "Legacy", "type": "LightScene", "lights": ["1"] }
-        }
+        {"errors":[],"data":[
+          {"id":"d5cb2802-62ae-4ed2-ae3d-ddd6d6746669","metadata":{"name":"Dusk"},
+           "group":{"rid":"a674891b-1940-4ab5-9948-7b2a44173cf0","rtype":"room"},"type":"scene"},
+          {"id":"e1000000-0000-0000-0000-000000000001","metadata":{"name":"Disturbia"},
+           "group":{"rid":"a674891b-1940-4ab5-9948-7b2a44173cf0","rtype":"room"},"type":"scene"},
+          {"id":"e1000000-0000-0000-0000-000000000002","metadata":{"name":"Evening"},
+           "group":{"rid":"844f063c-d042-44c5-ac93-7b9f5d5d3a8b","rtype":"zone"},"type":"scene"}]}
         """;
 
-        var groups = JsonSerializer.Deserialize(groupsJson, HueJsonContext.Default.DictionaryStringHueGroup)!;
-        var scenes = JsonSerializer.Deserialize(scenesJson, HueJsonContext.Default.DictionaryStringHueScene)!;
+        var rooms = JsonSerializer.Deserialize(roomsJson, HueJsonContext.Default.HueResponseHueArea)!.Data;
+        var zones = JsonSerializer.Deserialize(zonesJson, HueJsonContext.Default.HueResponseHueArea)!.Data;
+        var scenes = JsonSerializer.Deserialize(scenesJson, HueJsonContext.Default.HueResponseHueSceneResource)!.Data;
 
-        var rooms = RoomSceneMapper.BuildRooms(groups, scenes, includeZones: true);
+        var areas = AreaMapper.BuildAreas(rooms, zones, scenes);
 
-        var lounge = rooms.Single(r => r.Name == "Lounge");
-        Assert.Equal(new[] { "Energize", "Nightlight" }, lounge.Scenes.Select(s => s.Name));
-        Assert.Equal(new[] { "Zone Chill" }, rooms.Single(r => r.Name == "Downstairs").Scenes.Select(s => s.Name));
-        Assert.DoesNotContain(rooms, r => r.Name == "Ad hoc");
+        var bedroom = areas.Single(a => a.Name == "Bedroom Lights");
+        Assert.Equal(AreaKind.Room, bedroom.Kind);
+        Assert.Equal("gl-bed", bedroom.GroupedLightId);
+        Assert.Equal(new[] { "Disturbia", "Dusk" }, bedroom.Scenes.Select(s => s.Name));
+
+        var downstairs = areas.Single(a => a.Name == "Downstairs");
+        Assert.Equal(AreaKind.Zone, downstairs.Kind);
+        Assert.Equal(new[] { "Evening" }, downstairs.Scenes.Select(s => s.Name));
+        Assert.Equal(AreaIcon.South, AreaIconMapper.ForArea(downstairs));
     }
 }

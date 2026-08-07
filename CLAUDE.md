@@ -3,10 +3,40 @@
 Small Windows tray app for Philips Hue. Three projects:
 
 - `HueBar.Core` (`net10.0`) — all testable logic: Hue API client, models, settings,
-  room/scene mapper, pairing coordinator, tray menu model. **No** UI-toolkit dependency.
+  area/scene mapper, pairing coordinator, tray menu model. **No** UI-toolkit dependency.
 - `HueBar` (`net10.0-windows10.0.19041.0`) — WinUI 3 shell: tray icon + `MenuFlyout` +
   settings window. UI glue only.
 - `HueBar.Tests` (`net10.0`) — xUnit suite over `HueBar.Core`.
+
+## Working agreement
+
+How to work in this repo. These override default behavior.
+
+### Code
+
+- Keep code simple and stupid. Don't overthink it. Prefer the obvious solution over the clever one.
+- Respect existing abstractions. Use what's already here; don't reinvent or work around it. If an
+  abstraction is genuinely wrong for the job, say so rather than bypassing it silently.
+
+### Plans
+
+- Before presenting any plan, do a full adversarial / critique pass over it yourself. Confirm it:
+  - follows the rules in this file (simplicity, existing abstractions, test-first),
+  - is locked to the actual source on the ground — verify against the real code, not assumptions,
+  - fully specifies the solution, with no hand-waving over the hard parts.
+
+### Working together
+
+- Ask questions. When something is ambiguous or underspecified, ask rather than guess.
+- Push back. If a request seems unreasonable, or conflicts with the rules above, say so. You're a
+  partner here and your input is valued — don't just comply.
+- HueBar has essentially one user. If a slightly larger change would yield a worthwhile payoff — a
+  real cleanup, unification, removing duplication — propose it. Big changes are fine when they're
+  worth it; don't shy away from suggesting them.
+
+(Testing has its own rules; see [Testing policy](#testing-policy--read-before-changing-logic) below
+and [`TESTING.md`](TESTING.md). They already say what a working agreement would: tests ship with
+their code, red-first where reasonable, and a red must fail on behavior rather than on plumbing.)
 
 ## The menu is the system's, not ours
 
@@ -22,7 +52,7 @@ a corner radius to make something "look like Windows" — stop. Use the built-in
 Hand-drawn chrome is the specific failure mode this codebase has already paid for once.
 
 **Content is not chrome.** This rule is about *how things are drawn*, not about *what goes in
-them*. The room icons in `RoomIconGeometry` are vector artwork supplied to the system's own icon
+them*. The area icons in `AreaIconGeometry` are vector artwork supplied to the system's own icon
 column — WinUI still owns the column's width, alignment, tint and the row it sits in. Supplying an
 icon, a label or a menu entry is ordinary work. Re-templating the row that holds it is not. Do not
 read the paragraph above as a reason to strip the icons out.
