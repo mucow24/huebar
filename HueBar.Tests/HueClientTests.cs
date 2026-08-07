@@ -178,7 +178,6 @@ public class HueClientTests
         Assert.Equal("Relax", scene.Metadata.Name);
         Assert.Equal("11111111-1111-1111-1111-111111111111", scene.Group!.Rid);
         Assert.Equal("room", scene.Group.Rtype);
-        Assert.Equal("inactive", scene.Status!.Active);
         Assert.Equal("https://10.0.0.5/clip/v2/resource/scene", stub.Requests.Single().Uri.ToString());
     }
 
@@ -217,59 +216,54 @@ public class HueClientTests
     // ---- Bridge identity ------------------------------------------------------
 
     [Fact]
-    public async Task GetBridgeId_reads_the_bridge_resource()
+    public async Task DescribeBridge_reads_the_id_then_follows_the_owner_to_the_device()
     {
-        const string body = """
-        {"errors":[],"data":[{"id":"ffff","bridge_id":"001788FFFE2A6682",
-        "owner":{"rid":"dev-1","rtype":"device"},"type":"bridge"}]}
-        """;
-        var stub = StubHttpMessageHandler.AlwaysReturns(body);
-
-        Assert.Equal("001788FFFE2A6682", await stub.NewClient().GetBridgeIdAsync());
-        Assert.Equal("https://10.0.0.5/clip/v2/resource/bridge", stub.Requests.Single().Uri.ToString());
-    }
-
-    [Fact]
-    public async Task GetBridgeId_returns_null_when_the_bridge_reports_an_error()
-    {
-        // Identifying a bridge is best-effort; it must never block adding one.
-        Assert.Null(await StubHttpMessageHandler.AlwaysReturns(ErrorEnvelope).NewClient().GetBridgeIdAsync());
-    }
-
-    [Fact]
-    public async Task GetBridgeId_returns_null_on_network_failure()
-    {
-        Assert.Null(await StubHttpMessageHandler.AlwaysThrows().NewClient().GetBridgeIdAsync());
-    }
-
-    [Fact]
-    public async Task GetBridgeName_follows_the_owner_reference_to_the_device()
-    {
-        // Two hops: v2 separates a thing's identity from what the user called it. The name lives on
-        // the device that owns the bridge service.
+        // Exactly two requests: the bridge resource carries the id *and* names the device the
+        // friendly name lives on, so asking for both separately would read it twice.
         var stub = StubHttpMessageHandler.Returns(
             """{"errors":[],"data":[{"id":"ffff","bridge_id":"001788FFFE2A6682","owner":{"rid":"dev-1","rtype":"device"},"type":"bridge"}]}""",
             """{"errors":[],"data":[{"id":"dev-1","metadata":{"name":"Hall Bridge"},"type":"device"}]}""");
 
-        Assert.Equal("Hall Bridge", await stub.NewClient().GetBridgeNameAsync());
+        var described = await stub.NewClient().DescribeBridgeAsync();
+
+        Assert.Equal("001788FFFE2A6682", described.BridgeId);
+        Assert.Equal("Hall Bridge", described.Name);
         Assert.Equal(
             new[] { "https://10.0.0.5/clip/v2/resource/bridge", "https://10.0.0.5/clip/v2/resource/device/dev-1" },
             stub.Requests.Select(r => r.Uri.ToString()));
     }
 
     [Fact]
-    public async Task GetBridgeName_returns_null_when_the_bridge_has_no_owning_device()
+    public async Task DescribeBridge_still_reports_the_id_when_there_is_no_owning_device()
     {
+        // The id is what identity rests on; a missing name is cosmetic and must not lose it.
         var stub = StubHttpMessageHandler.AlwaysReturns(
-            """{"errors":[],"data":[{"id":"ffff","bridge_id":"x","type":"bridge"}]}""");
+            """{"errors":[],"data":[{"id":"ffff","bridge_id":"001788FFFE2A6682","type":"bridge"}]}""");
 
-        Assert.Null(await stub.NewClient().GetBridgeNameAsync());
+        var described = await stub.NewClient().DescribeBridgeAsync();
+
+        Assert.Equal("001788FFFE2A6682", described.BridgeId);
+        Assert.Null(described.Name);
+        Assert.Single(stub.Requests);
     }
 
     [Fact]
-    public async Task GetBridgeName_returns_null_on_network_failure()
+    public async Task DescribeBridge_returns_nothing_when_the_bridge_reports_an_error()
     {
-        Assert.Null(await StubHttpMessageHandler.AlwaysThrows().NewClient().GetBridgeNameAsync());
+        // Best-effort: identifying a bridge must never block adding one.
+        var described = await StubHttpMessageHandler.AlwaysReturns(ErrorEnvelope).NewClient().DescribeBridgeAsync();
+
+        Assert.Null(described.BridgeId);
+        Assert.Null(described.Name);
+    }
+
+    [Fact]
+    public async Task DescribeBridge_returns_nothing_on_network_failure()
+    {
+        var described = await StubHttpMessageHandler.AlwaysThrows().NewClient().DescribeBridgeAsync();
+
+        Assert.Null(described.BridgeId);
+        Assert.Null(described.Name);
     }
 
     // ---- Writes ---------------------------------------------------------------

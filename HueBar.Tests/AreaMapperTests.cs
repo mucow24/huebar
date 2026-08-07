@@ -211,6 +211,32 @@ public class AreaMapperTests
     }
 
     [Fact]
+    public void Two_areas_sharing_an_id_yield_a_menu_rather_than_an_exception()
+    {
+        // Rooms and zones arrive from two endpoints and are merged here, so nothing in the data
+        // guarantees their ids cannot collide. Indexing with ToDictionary would throw, and this runs
+        // while building the tray menu — one repeated id would replace every room and scene with
+        // "Failed to load rooms: An item with the same key has already been added".
+        var areas = AreaMapper.BuildAreas(
+            [AreaResource(LoungeId, "Lounge")],
+            [AreaResource(LoungeId, "Downstairs")],
+            [Scene("s1", "Relax", LoungeId, "room")]);
+
+        Assert.Equal(["Downstairs", "Lounge"], areas.Select(a => a.Name));
+        // The scene lands on whichever area claimed the id first; the point is that it lands.
+        Assert.Single(areas.SelectMany(a => a.Scenes));
+    }
+
+    [Fact]
+    public void Areas_with_blank_ids_do_not_collide_into_an_exception()
+    {
+        var areas = AreaMapper.BuildAreas(
+            [AreaResource("", "First"), AreaResource("", "Second")], [], []);
+
+        Assert.Equal(["First", "Second"], areas.Select(a => a.Name));
+    }
+
+    [Fact]
     public void No_rooms_and_no_zones_yields_no_areas()
     {
         Assert.Empty(AreaMapper.BuildAreas([], [], [Scene("s1", "Relax", LoungeId, "room")]));

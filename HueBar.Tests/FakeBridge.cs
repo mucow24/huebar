@@ -8,7 +8,7 @@ namespace HueBar.Tests;
 
 /// <summary>
 /// A Hue bridge, as far as HueBar can tell: real TLS, a certificate shaped like a real bridge's,
-/// and the v1 JSON the real API returns on the handful of routes HueBar uses.
+/// and the CLIP v2 JSON the real API returns on the handful of routes HueBar uses.
 ///
 /// <para>This exists because every other test in the suite replaces either the transport or the
 /// certificate. Between them they prove the pieces; none of them proves the pieces fit. Here the
@@ -33,7 +33,7 @@ internal sealed class FakeBridge : IAsyncDisposable
     /// <summary>The key this bridge hands out when the link button has been "pressed".</summary>
     public string IssuedKey { get; init; } = "fake-application-key";
 
-    /// <summary>The id this bridge reports from <c>/config</c>. Defaults to matching its
+    /// <summary>The id this bridge reports from its bridge resource. Defaults to matching its
     /// certificate; set it differently to rehearse the two disagreeing.</summary>
     public string? ReportedBridgeId { get; set; }
 

@@ -216,13 +216,13 @@ Two roots, not one: an active CA (`CN=root-bridge`) and a published successor
 bridge starts presenting the other.
 
 Bridge ids are compared case-insensitively: cloud discovery reports them lower case and the
-bridge's own `/config` reports them upper case, so a case-sensitive check would reject a bridge
+bridge's own `the bridge resource` reports them upper case, so a case-sensitive check would reject a bridge
 purely on where its id came from.
 
 **First contact.** Pairing an address typed by hand has no id to check against yet. `BridgeHttp`
 opens a short first-contact window on that one address where (1) still applies but (2) is deferred:
 a genuine bridge is required, but not a specific one — the user picked which by typing the address.
-After pairing, the certificate's name and `/config`'s `bridgeid` are compared, and pairing is
+After pairing, the certificate's name and `the bridge resource`'s `bridgeid` are compared, and pairing is
 refused if they disagree. Self-signed certificates are never accepted at first contact.
 
 What first contact does **not** defend against: an on-path attacker who owns a genuine Hue bridge.

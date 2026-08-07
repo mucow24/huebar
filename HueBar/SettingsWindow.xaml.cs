@@ -240,7 +240,7 @@ public sealed partial class SettingsWindow : Window
         try
         {
             // The whole sequence — open first contact, run the link-button loop, reconcile the
-            // certificate against /config, save, pin, close first contact — lives in
+            // certificate against the bridge resource, save, pin, close first contact — lives in
             // HueBar.Core.BridgeOnboarding so it is executed by tests rather than reproduced by
             // them. All that is left here is turning the report into a sentence.
             var report = await BridgeOnboarding.RunAsync(
@@ -248,15 +248,9 @@ public sealed partial class SettingsWindow : Window
                 _trust,
                 ip,
                 ct => HueClient.Unauthenticated(_http).PairAsync(ip, ct: ct),
-                async (applicationKey, ct) =>
-                {
-                    // The key exists only from this point, so the client that asks the bridge who
-                    // it is has to be built here rather than passed in.
-                    var hue = new HueClient(_http, ip, applicationKey);
-                    return new BridgeDescription(
-                        await hue.GetBridgeIdAsync(ct),
-                        await hue.GetBridgeNameAsync(ct));
-                },
+                // The key exists only from this point, so the client that asks the bridge who it
+                // is has to be built here rather than passed in.
+                (applicationKey, ct) => new HueClient(_http, ip, applicationKey).DescribeBridgeAsync(ct),
                 ct => Task.Delay(1500, ct),
                 _cts.Token);
 

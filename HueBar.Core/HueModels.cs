@@ -76,8 +76,6 @@ public sealed class HueArea
     /// <summary>What can be actuated on this area. The <c>grouped_light</c> entry is the handle for
     /// switching the whole area, and its id is *not* the area's own id.</summary>
     [JsonPropertyName("services")] public List<HueResourceReference> Services { get; set; } = new();
-
-    [JsonPropertyName("children")] public List<HueResourceReference> Children { get; set; } = new();
 }
 
 /// <summary>A scene, which belongs to exactly one room or zone via <see cref="Group"/>.</summary>
@@ -88,26 +86,11 @@ public sealed class HueSceneResource
 
     /// <summary>The room or zone this scene applies to. <c>rtype</c> is <c>room</c> or <c>zone</c>.</summary>
     [JsonPropertyName("group")] public HueResourceReference? Group { get; set; }
-
-    [JsonPropertyName("status")] public HueSceneStatus? Status { get; set; }
-}
-
-/// <summary>Whether a scene is the one currently showing.</summary>
-public sealed class HueSceneStatus
-{
-    /// <summary>Observed values include <c>inactive</c> and <c>static</c>; a dynamic recall reports
-    /// differently again. Deliberately a string rather than an enum — it is only ever compared
-    /// against <c>inactive</c>, and an unfamiliar value should read as "something is on" rather
-    /// than crash a menu build.</summary>
-    [JsonPropertyName("active")] public string? Active { get; set; }
-
-    [JsonPropertyName("last_recall")] public DateTimeOffset? LastRecall { get; set; }
 }
 
 /// <summary>The bridge resource. Carries the immutable id HueBar pins certificates against.</summary>
 public sealed class HueBridgeResource
 {
-    [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("bridge_id")] public string? BridgeId { get; set; }
     [JsonPropertyName("owner")] public HueResourceReference? Owner { get; set; }
 }
@@ -115,7 +98,6 @@ public sealed class HueBridgeResource
 /// <summary>A device, used only to read the bridge's own user-set name for the settings list.</summary>
 public sealed class HueDevice
 {
-    [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("metadata")] public HueMetadata Metadata { get; set; } = new();
 }
 

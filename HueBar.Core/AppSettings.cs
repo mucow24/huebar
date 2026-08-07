@@ -11,7 +11,7 @@ namespace HueBar.Core;
 public sealed class BridgeEntry
 {
     /// <summary>
-    /// Stable identity. The bridge's own <c>bridgeid</c> (from <c>/config</c>) when known,
+    /// Stable identity. The bridge's own <c>bridge_id</c> (from its bridge resource) when known,
     /// otherwise the IP — stable enough on a home network. Used as the key for the active-bridge
     /// pointer and to de-duplicate a re-pair of a bridge already in the list.
     /// </summary>

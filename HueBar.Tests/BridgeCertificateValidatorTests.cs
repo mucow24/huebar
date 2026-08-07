@@ -28,7 +28,7 @@ public class BridgeCertificateValidatorTests
     [Fact]
     public void The_bridge_id_is_matched_regardless_of_case()
     {
-        // Cloud discovery reports the id lower case; the bridge's own /config reports it upper
+        // Cloud discovery reports the id lower case; the bridge's own bridge resource reports it upper
         // case. Both reach this comparison depending on how the bridge was added.
         using var root = TestCertificates.CreateRoot();
         using var leaf = TestCertificates.CreateLeaf(root, BridgeId);

@@ -66,7 +66,7 @@ public static class BridgeDirectory
 
     /// <summary>
     /// Reconciles the two independent statements of a freshly paired bridge's identity: the name on
-    /// the certificate it presented, and the <c>bridgeid</c> its own <c>/config</c> reports.
+    /// the certificate it presented, and the <c>bridge_id</c> its own bridge resource reports.
     ///
     /// <para>They come from different places — one signed by Signify at manufacture, one from the
     /// running API — so agreement is meaningful and disagreement is worth refusing over. Something
@@ -74,7 +74,7 @@ public static class BridgeDirectory
     /// looks like.</para>
     /// </summary>
     /// <param name="presentedId">The bridge id on the certificate, if first contact observed one.</param>
-    /// <param name="reportedId">The <c>bridgeid</c> from <c>/config</c>, if it answered.</param>
+    /// <param name="reportedId">The <c>bridge_id</c> from the bridge resource, if it answered.</param>
     /// <param name="address">Used as a last-resort id when neither source produced one, matching
     /// the pre-HTTPS behavior of keying an otherwise unidentifiable bridge by its address.</param>
     public static BridgeIdentity ResolveIdentity(string? presentedId, string? reportedId, string address)
@@ -86,7 +86,7 @@ public static class BridgeDirectory
             && !string.Equals(presentedId, reportedId, StringComparison.OrdinalIgnoreCase))
             return new BridgeIdentity(BridgeIdentityOutcome.Disagreed, "", presentedId, reportedId);
 
-        // The certificate's name wins when both agree, and stands alone when /config did not
+        // The certificate's name wins when both agree, and stands alone when the bridge did not
         // answer: it is what every later handshake is checked against, so pinning anything else
         // would lock the bridge out immediately afterwards.
         if (hasPresented)

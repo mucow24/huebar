@@ -6,7 +6,7 @@ public enum BridgeOnboardingResult
     /// <summary>Paired, identified, saved and pinned.</summary>
     Connected,
 
-    /// <summary>The certificate and the bridge's own <c>/config</c> named different bridges.
+    /// <summary>The certificate and the bridge's own <c>bridge_id</c> named different bridges.
     /// Nothing was saved.</summary>
     IdentityMismatch,
 
@@ -28,7 +28,7 @@ public sealed record BridgeDescription(string? BridgeId, string? Name);
 
 /// <param name="Bridge">The saved entry, on success only.</param>
 /// <param name="PresentedId">Bridge id from the certificate, when one was seen.</param>
-/// <param name="ReportedId">Bridge id from <c>/config</c>, when it answered.</param>
+/// <param name="ReportedId">Bridge id from the bridge resource, when it answered.</param>
 public sealed record BridgeOnboardingReport(
     BridgeOnboardingResult Result,
     BridgeEntry? Bridge = null,
@@ -47,7 +47,7 @@ public sealed record BridgeOnboardingReport(
 /// them, and a divergence between the two would look exactly like passing.</para>
 ///
 /// <para>The residual risk, stated plainly: an on-path attacker who owns a genuine Hue bridge
-/// passes both checks. Their certificate really is Signify-issued and their <c>/config</c> really
+/// passes both checks. Their certificate really is Signify-issued and their <c>bridge_id</c> really
 /// does agree with it, because both answers come from hardware they hold. Nothing here can
 /// distinguish that from the intended bridge, because on first contact there is no id to pin
 /// against — that is what first contact means. It is bounded by the user having typed the address

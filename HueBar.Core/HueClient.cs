@@ -88,45 +88,35 @@ public sealed class HueClient
     // ---- CLIP v2 --------------------------------------------------------------
 
     /// <summary>
-    /// The bridge's immutable id, used to pin its certificate and to key it in settings. Returns
-    /// null on any failure — identifying a bridge must never block adding one.
+    /// Asks the bridge who it is: its immutable id, and the name its owner gave it.
+    ///
+    /// <para>Both in one call because they take two hops that share a first step — the bridge
+    /// resource carries the id and names the device that owns it, and the friendly name lives on
+    /// that device. Fetching them separately would read the bridge resource twice.</para>
+    ///
+    /// <para>Best-effort throughout: a bridge that will not answer still gets added, keyed by
+    /// whatever the certificate proved, so a naming hiccup never blocks pairing.</para>
     /// </summary>
-    public async Task<string?> GetBridgeIdAsync(CancellationToken ct = default)
+    public async Task<BridgeDescription> DescribeBridgeAsync(CancellationToken ct = default)
     {
         try
         {
             var bridges = await GetAsync(HueJsonContext.Default.HueResponseHueBridgeResource, "bridge", ct);
-            return bridges.FirstOrDefault()?.BridgeId;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+            if (bridges.FirstOrDefault() is not { } bridge)
+                return new BridgeDescription(null, null);
 
-    /// <summary>
-    /// The bridge's user-set name, for labelling it in the settings list. Null on any failure.
-    /// </summary>
-    /// <remarks>
-    /// Two hops: the bridge resource is a service owned by a device, and the friendly name lives on
-    /// that device. v1 returned both from one <c>/config</c>; v2 separates the identity of a thing
-    /// from what the user called it.
-    /// </remarks>
-    public async Task<string?> GetBridgeNameAsync(CancellationToken ct = default)
-    {
-        try
-        {
-            var bridges = await GetAsync(HueJsonContext.Default.HueResponseHueBridgeResource, "bridge", ct);
-            if (bridges.FirstOrDefault()?.Owner is not { Rtype: "device" } owner)
-                return null;
+            if (bridge.Owner is not { Rtype: "device" } owner)
+                return new BridgeDescription(bridge.BridgeId, null);
 
             var devices = await GetAsync(HueJsonContext.Default.HueResponseHueDevice, $"device/{owner.Rid}", ct);
             var name = devices.FirstOrDefault()?.Metadata.Name;
-            return string.IsNullOrWhiteSpace(name) ? null : name;
+            return new BridgeDescription(
+                bridge.BridgeId,
+                string.IsNullOrWhiteSpace(name) ? null : name);
         }
         catch
         {
-            return null;
+            return new BridgeDescription(null, null);
         }
     }
 
@@ -184,11 +174,11 @@ public sealed class HueClient
 
         // A v2 write answers with a reference to what it touched: {"data":[{"rid","rtype"}]}.
         var parsed = JsonSerializer.Deserialize(body, HueJsonContext.Default.HueResponseHueResourceReference);
-        if (parsed is null)
-            return false;
 
-        ThrowIfReported(parsed.Errors, resp);
-        return resp.IsSuccessStatusCode && parsed.Data.Count > 0;
+        // Errors and transport status are checked before the body is judged unusable: a literal
+        // "null" body on a failing status is a failure to report, not a quiet false.
+        ThrowIfReported(parsed?.Errors ?? [], resp);
+        return parsed is not null && resp.IsSuccessStatusCode && parsed.Data.Count > 0;
     }
 
     private HttpRequestMessage NewRequest(HttpMethod method, string resourcePath)

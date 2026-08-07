@@ -21,6 +21,12 @@ public sealed class Area
 
     public required string Name { get; init; }
 
+    /// <summary>
+    /// Whether the bridge calls this a room or a zone. Nothing in the menu treats them differently
+    /// — that is the point of one type — but the distinction is the whole reason this type exists,
+    /// and dropping it would leave <see cref="Area"/> reading as room-only. Currently asserted by
+    /// the mapper's tests rather than branched on anywhere.
+    /// </summary>
     public required AreaKind Kind { get; init; }
 
     /// <summary>The bridge's own classification, from the forty snake_case values Hue documents
@@ -80,7 +86,16 @@ public static class AreaMapper
 
         // One pass over the scenes, indexed by the area they point at. A scene names its area; the
         // area does not list its scenes, so this direction is the only one the data supports.
-        var byAreaId = areas.ToDictionary(a => a.Id, StringComparer.Ordinal);
+        //
+        // TryAdd rather than ToDictionary: rooms and zones arrive from two separate endpoints and
+        // are merged here, so nothing in the data guarantees their ids cannot collide. ToDictionary
+        // throws on a duplicate, and this runs while building the menu — a single repeated or blank
+        // id would take the whole thing down with "An item with the same key has already been
+        // added", which says nothing about a bridge. A duplicate simply keeps its first area.
+        var byAreaId = new Dictionary<string, Area>(StringComparer.Ordinal);
+        foreach (var area in areas)
+            byAreaId.TryAdd(area.Id, area);
+
         foreach (var scene in scenes)
         {
             if (scene.Group is not { } group)

@@ -61,7 +61,7 @@ public sealed class BridgeCertificateValidator
     /// </summary>
     /// <param name="expectedBridgeId">The bridge id this connection is supposed to be reaching.
     /// Compared case-insensitively: cloud discovery reports ids in lower case and the bridge's own
-    /// <c>/config</c> reports them in upper case, so a case-sensitive comparison would reject a
+    /// bridge resource reports them in upper case, so a case-sensitive comparison would reject a
     /// bridge purely on which endpoint the id came from. Blank means the id is not yet known (first
     /// contact, before pairing), which no certificate can satisfy.</param>
     /// <param name="intermediates">Any certificates the server offered alongside its leaf. See
@@ -138,9 +138,11 @@ public sealed class BridgeCertificateValidator
         catch (CryptographicException)
         {
             // Build does not always answer with a boolean: it throws when the chain engine cannot
-            // make sense of what it was given. An attacker naming their own root exactly as
-            // Signify's — subject "root-bridge" — produces that, because the offered certificate
-            // then collides by name with a trust anchor.
+            // make sense of what it was given. Observed whenever a path has to be assembled from
+            // offered certificates and something about them stops Windows linking it — a chain
+            // whose certificates carry no key identifiers does it, and so does a certificate that
+            // collides by subject name with a trust anchor. The intermediate tests are what
+            // exercise this path.
             //
             // Fail closed. An unbuildable chain is not a trusted one, and this runs inside the TLS
             // callback, where an escaping exception becomes an opaque handshake failure with

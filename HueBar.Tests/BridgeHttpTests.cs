@@ -88,7 +88,7 @@ public class BridgeHttpDecisionTests
     {
         // The manual-entry path: the user typed an address, so no id is known yet. Chaining to a
         // Signify root still proves it is a real bridge; the id it claims is kept for the caller
-        // to reconcile against /config.
+        // to reconcile against the bridge resource.
         var (registry, validator, root, leaf) = Fixture();
         using var _ = root;
         using var __ = leaf;
@@ -284,7 +284,7 @@ public class BridgeHttpHandshakeTests
         registry.Pin("127.0.0.1", BridgeId);
         using var client = BridgeHttp.CreateClient(registry, new BridgeCertificateValidator([root]));
 
-        var body = await client.GetStringAsync($"https://127.0.0.1:{listener.Port}/api/config");
+        var body = await client.GetStringAsync($"https://127.0.0.1:{listener.Port}/apithe bridge resource");
 
         Assert.Equal("ok", body);
     }
@@ -301,7 +301,7 @@ public class BridgeHttpHandshakeTests
         using var client = BridgeHttp.CreateClient(registry, new BridgeCertificateValidator([root]));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            () => client.GetStringAsync($"https://127.0.0.1:{listener.Port}/api/config"));
+            () => client.GetStringAsync($"https://127.0.0.1:{listener.Port}/apithe bridge resource"));
     }
 
     [Fact]
@@ -318,7 +318,7 @@ public class BridgeHttpHandshakeTests
         using var client = BridgeHttp.CreateClient(registry, new BridgeCertificateValidator([realRoot]));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            () => client.GetStringAsync($"https://127.0.0.1:{listener.Port}/api/config"));
+            () => client.GetStringAsync($"https://127.0.0.1:{listener.Port}/apithe bridge resource"));
     }
 }
 

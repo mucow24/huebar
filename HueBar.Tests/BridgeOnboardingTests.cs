@@ -25,17 +25,6 @@ public class BridgeOnboardingTests
         return (http, trust, new AppSettings());
     }
 
-    /// <summary>Asks the bridge who it is, over the connection the freshly issued key unlocks.</summary>
-    private static Func<string, CancellationToken, Task<BridgeDescription>> Describe(
-        HttpClient http, string address) =>
-        async (applicationKey, token) =>
-        {
-            var hue = new HueClient(http, address, applicationKey);
-            return new BridgeDescription(
-                await hue.GetBridgeIdAsync(token),
-                await hue.GetBridgeNameAsync(token));
-        };
-
     private static Task<BridgeOnboardingReport> Run(
         HttpClient http,
         AppSettings settings,
@@ -47,7 +36,7 @@ public class BridgeOnboardingTests
             trust,
             address,
             token => HueClient.Unauthenticated(http).PairAsync(address, ct: token),
-            Describe(http, address),
+            (applicationKey, token) => new HueClient(http, address, applicationKey).DescribeBridgeAsync(token),
             _ => Task.CompletedTask, // no waiting in tests
             ct);
 
@@ -62,6 +51,8 @@ public class BridgeOnboardingTests
 
         Assert.Equal(BridgeOnboardingResult.Connected, report.Result);
         Assert.Equal(BridgeId, report.Bridge!.Id);
+        // The two-hop bridge -> owner -> device name lookup, proven to land where it is displayed.
+        Assert.Equal("Fake Bridge", report.Bridge.Name);
         Assert.Equal(BridgeId, trust.PinnedIdFor(bridge.Address));
         Assert.False(trust.IsFirstUse(bridge.Address));
         Assert.True(settings.IsConnected);
@@ -90,7 +81,7 @@ public class BridgeOnboardingTests
                     bridge.LinkButtonPressed = true;
                 return await HueClient.Unauthenticated(http).PairAsync(bridge.Address, ct: token);
             },
-            Describe(http, bridge.Address),
+            (applicationKey, token) => new HueClient(http, bridge.Address, applicationKey).DescribeBridgeAsync(token),
             _ => Task.CompletedTask,
             CancellationToken.None);
 
@@ -114,7 +105,7 @@ public class BridgeOnboardingTests
             trust,
             bridge.Address,
             token => HueClient.Unauthenticated(http).PairAsync(bridge.Address, ct: token),
-            Describe(http, bridge.Address),
+            (applicationKey, token) => new HueClient(http, bridge.Address, applicationKey).DescribeBridgeAsync(token),
             _ =>
             {
                 // The pairing deadline elapsing mid-wait, which arrives as a cancellation.

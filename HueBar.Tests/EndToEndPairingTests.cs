@@ -5,7 +5,7 @@ namespace HueBar.Tests;
 
 /// <summary>
 /// The whole path a user takes, end to end, against a bridge that is fake in only one respect: it
-/// is not on the network. Real TLS, a real certificate check, real v1 JSON, the production
+/// is not on the network. Real TLS, a real certificate check, real CLIP v2 JSON, the production
 /// <see cref="HueClient"/>.
 ///
 /// <para>These exist to make the first run against actual hardware boring. Every failure mode they
@@ -46,15 +46,15 @@ public class EndToEndPairingTests
         Assert.Equal(BridgeId, presented);
 
         // 4. The bridge's own account of itself, over the same validated connection.
-        var hue = new HueClient(http, bridge.Address, pairing.Username!);
-        Assert.Equal(BridgeId, await hue.GetBridgeIdAsync());
+        var described = await new HueClient(http, bridge.Address, pairing.Username!).DescribeBridgeAsync();
+        Assert.Equal(BridgeId, described.BridgeId);
+        Assert.Equal("Fake Bridge", described.Name);
 
         // 5. The two agree, so the identity is settled and saved.
-        var identity = BridgeDirectory.ResolveIdentity(
-            presented, await hue.GetBridgeIdAsync(), bridge.Address);
+        var identity = BridgeDirectory.ResolveIdentity(presented, described.BridgeId, bridge.Address);
         Assert.Equal(BridgeIdentityOutcome.Agreed, identity.Outcome);
         BridgeDirectory.Remember(
-            settings, trust, identity.Id, bridge.Address, pairing.Username!, await hue.GetBridgeNameAsync());
+            settings, trust, identity.Id, bridge.Address, pairing.Username!, described.Name);
         trust.EndFirstUse(bridge.Address);
 
         // 6. Pinned, and the relaxation is gone.
@@ -157,10 +157,10 @@ public class EndToEndPairingTests
 
         trust.BeginFirstUse(bridge.Address);
         var pairing = await HueClient.Unauthenticated(http).PairAsync(bridge.Address);
-        var hue = new HueClient(http, bridge.Address, pairing.Username!);
+        var described = await new HueClient(http, bridge.Address, pairing.Username!).DescribeBridgeAsync();
 
         var identity = BridgeDirectory.ResolveIdentity(
-            trust.ObservedIdFor(bridge.Address), await hue.GetBridgeIdAsync(), bridge.Address);
+            trust.ObservedIdFor(bridge.Address), described.BridgeId, bridge.Address);
 
         Assert.Equal(BridgeIdentityOutcome.Disagreed, identity.Outcome);
         Assert.Equal(BridgeId, identity.PresentedId);
@@ -176,6 +176,24 @@ public class EndToEndPairingTests
     // which is a fact about the test harness rather than about HueBar. The unit tests prove the
     // behaviour directly, on certificates no handshake has touched, and they demonstrably fail
     // when the mechanism is broken.
+
+    [Fact]
+    public async Task A_bridge_reporting_an_error_surfaces_it_through_the_whole_stack()
+    {
+        // v2's only failure shape, over a real connection: an unauthorized key answers 200 with a
+        // populated errors array rather than a differently shaped body or a failing status. Nothing
+        // downstream can sniff for that — it has to be read out of the envelope.
+        using var root = HueRoot();
+        await using var bridge = FakeBridge.Start(root, BridgeId);
+        bridge.FailReadsWith = "Unauthorized user";
+        var (http, trust) = TransportTrusting(root);
+        trust.Pin(bridge.Address, BridgeId);
+
+        var ex = await Assert.ThrowsAsync<HueApiException>(
+            () => new HueClient(http, bridge.Address, "BADKEY").GetRoomsAsync());
+
+        Assert.Equal("Unauthorized user", ex.Message);
+    }
 
     [Fact]
     public async Task An_unpaired_address_is_refused_outright()

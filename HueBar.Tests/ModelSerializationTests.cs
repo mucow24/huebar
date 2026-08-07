@@ -143,8 +143,6 @@ public class ModelSerializationTests
         Assert.Equal("Dusk", scene.Metadata.Name);
         Assert.Equal("a674891b-1940-4ab5-9948-7b2a44173cf0", scene.Group!.Rid);
         Assert.Equal("room", scene.Group.Rtype);
-        Assert.Equal("static", scene.Status!.Active);
-        Assert.Equal(2026, scene.Status.LastRecall!.Value.Year);
     }
 
     [Fact]
