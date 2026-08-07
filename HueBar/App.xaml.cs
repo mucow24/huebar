@@ -183,6 +183,10 @@ public partial class App : Application
             var zones = await hue.GetZonesAsync();
             var scenes = await hue.GetScenesAsync();
             _areas = AreaMapper.BuildAreas(rooms, zones, scenes, _settings.IncludeZones);
+
+            // Scene colours may have changed in the Hue app; drop the painted swatches so the next
+            // menu shows what the scenes are now rather than what they were.
+            SceneSwatchIcon.Forget();
         }
         catch (Exception ex)
         {

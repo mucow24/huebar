@@ -25,14 +25,27 @@ namespace HueBar;
 /// </summary>
 internal static class SceneSwatchIcon
 {
-    /// <summary>Drawn size. Four times the 16×16 the Viewbox will show it at.</summary>
+    /// <summary>Drawn size. Four times the size the Viewbox will show it at.</summary>
     private const int Resolution = 64;
 
     /// <summary>
-    /// The most colours a swatch shows. Beyond this the bands are thinner than a pixel once scaled
-    /// to 16, so they blur into each other and say less than fewer bands would.
+    /// Bitmaps already painted, keyed by the colours that produced them.
+    ///
+    /// <para>The tray menu is rebuilt from scratch on every open, and every submenu is realised
+    /// eagerly, so without this a bridge with 131 scenes paints 131 bitmaps synchronously on the UI
+    /// thread before the menu appears — several megabytes of buffer churn on the one code path
+    /// deliberately made instant by turning the open animation off.</para>
+    ///
+    /// <para>Only the <see cref="ImageSource"/> is shared; each item still gets its own
+    /// <see cref="ImageIcon"/>, because a <c>UIElement</c> cannot live in two places at once.</para>
     /// </summary>
-    private const int MaxBands = 4;
+    private static readonly Dictionary<string, WriteableBitmap> Painted = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The most colours a swatch shows. Past a handful the bands get too thin to tell apart once
+    /// scaled into the 16px slot, so more of them would say less than fewer do.
+    /// </summary>
+    private const int MaxBands = 5;
 
     /// <summary>
     /// An icon for <paramref name="swatch"/>, or null when there is nothing to draw — a scene with
@@ -43,30 +56,29 @@ internal static class SceneSwatchIcon
         if (swatch is null || swatch.Count == 0)
             return null;
 
-        var bands = swatch.Count <= MaxBands ? swatch : Spread(swatch, MaxBands);
+        var bands = SceneSwatch.Bands(swatch, MaxBands);
+
+        var key = string.Join(",", bands.Select(c => $"{c.R:X2}{c.G:X2}{c.B:X2}"));
+        if (!Painted.TryGetValue(key, out var bitmap))
+        {
+            bitmap = Paint(bands);
+            Painted[key] = bitmap;
+        }
 
         return new ImageIcon
         {
-            Source = Paint(bands),
+            Source = bitmap,
 
             // Stated for the same reason AreaIconGeometry states it: content that measured itself
             // smaller would be scaled up relative to its neighbours in the same column.
-            Width = 16,
-            Height = 16,
+            Width = AreaIconGeometry.IconSize,
+            Height = AreaIconGeometry.IconSize,
         };
     }
 
-    /// <summary>
-    /// <paramref name="count"/> colours spread evenly across <paramref name="swatch"/>, so a
-    /// six-colour palette shows its range rather than just its first few entries.
-    /// </summary>
-    private static IReadOnlyList<SwatchColor> Spread(IReadOnlyList<SwatchColor> swatch, int count)
-    {
-        var picked = new List<SwatchColor>(count);
-        for (int i = 0; i < count; i++)
-            picked.Add(swatch[(int)((long)i * swatch.Count / count)]);
-        return picked;
-    }
+    /// <summary>Drops every painted bitmap. Called when the bridge data is reloaded, so scenes
+    /// edited in the Hue app do not keep showing the colours they used to have.</summary>
+    public static void Forget() => Painted.Clear();
 
     private static WriteableBitmap Paint(IReadOnlyList<SwatchColor> bands)
     {
@@ -74,7 +86,22 @@ internal static class SceneSwatchIcon
         var pixels = new byte[Resolution * Resolution * 4];
 
         const double centre = (Resolution - 1) / 2.0;
-        const double radius = Resolution / 2.0;
+
+        // Half the pixel grid, not half the pixel count: a radius of Resolution/2 around a centre of
+        // (Resolution-1)/2 puts the circle half a pixel past every edge, so the swatch would bleed
+        // to the very edge of a slot whose other occupants (Material's paths) carry a designed
+        // inset. Matching them keeps the column looking evenly sized.
+        const double radius = (Resolution - 1) / 2.0;
+
+        // The sweep runs along the (1,1) diagonal, and `x + y` measures position along it. Its range
+        // *inside the circle* is not [0, 2·(Res-1)] — the extremes of that live in the corners, which
+        // the circle does not cover. Moving a distance d along the unit diagonal changes x+y by d·√2,
+        // so within the disk x+y stays inside centre·2 ± radius·√2. Normalising across that span
+        // rather than the bounding box gives every band an equal slice of the diagonal, so the outer
+        // colours are stripes the same width as the middle ones instead of corner slivers.
+        const double diagonalHalf = radius * 1.4142135623730951;
+        const double diagonalStart = (2.0 * centre) - diagonalHalf;
+        const double diagonalSpan = 2.0 * diagonalHalf;
 
         for (int y = 0; y < Resolution; y++)
         {
@@ -85,10 +112,9 @@ internal static class SceneSwatchIcon
                 if (Math.Sqrt((dx * dx) + (dy * dy)) > radius)
                     continue; // outside the circle: left transparent
 
-                // Corner to corner. Normalised across the full diagonal so the sweep spans the
-                // whole circle rather than running out before the far edge.
-                double along = (x + y) / (2.0 * (Resolution - 1));
-                var color = bands[Math.Min((int)(along * bands.Count), bands.Count - 1)];
+                double along = ((x + y) - diagonalStart) / diagonalSpan;
+                int index = (int)(Math.Clamp(along, 0, 1) * bands.Count);
+                var color = bands[Math.Min(index, bands.Count - 1)];
 
                 int offset = ((y * Resolution) + x) * 4;
                 pixels[offset + 0] = color.B; // BGRA8, premultiplied — opaque, so no premultiply

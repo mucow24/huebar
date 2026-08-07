@@ -89,6 +89,32 @@ public static class SceneSwatch
     }
 
     /// <summary>
+    /// At most <paramref name="max"/> colours, sampled evenly across <paramref name="colors"/>.
+    ///
+    /// <para>Used to keep a swatch legible: past a handful the bands get too thin to tell apart
+    /// once scaled into the menu's icon slot. Sampling rather than truncating is the point — the
+    /// first and last entries are always kept, so a six-colour palette shows its range rather than
+    /// its opening.</para>
+    /// </summary>
+    public static IReadOnlyList<SwatchColor> Bands(IReadOnlyList<SwatchColor> colors, int max)
+    {
+        if (max <= 0 || colors.Count == 0)
+            return [];
+        if (colors.Count <= max)
+            return colors;
+        if (max == 1)
+            return [colors[0]];
+
+        // Spans the ends: i = max-1 maps to the last entry. Scaling by Count rather than Count-1
+        // quietly takes the *first* `max` colours instead — for five colours into four bands it
+        // picks 0,1,2,3 and drops the last, which is the opposite of the intent.
+        var picked = new List<SwatchColor>(max);
+        for (int i = 0; i < max; i++)
+            picked.Add(colors[i * (colors.Count - 1) / (max - 1)]);
+        return picked;
+    }
+
+    /// <summary>
     /// A chromaticity and a brightness as sRGB.
     /// </summary>
     /// <param name="x">CIE 1931 x.</param>
@@ -102,15 +128,19 @@ public static class SceneSwatch
 
         brightness = Math.Clamp(brightness, 0, 1);
 
-        // xyY → XYZ.
-        double capitalY = brightness;
+        // The chromaticity is converted at full luminance, and brightness is applied only at the
+        // end. Feeding brightness in as Y instead looks right and is not: the gamut normalisation
+        // below divides by the peak channel, which cancels exactly the scaling that was just
+        // applied. For any chromaticity saturated enough to overflow — which is everything except
+        // near-neutral whites — that silently discards brightness altogether.
+        const double capitalY = 1.0;
         double capitalX = (capitalY / y) * x;
         double capitalZ = (capitalY / y) * (1 - x - y);
 
         // XYZ → linear sRGB (D65).
-        double r = capitalX * 3.2404542 + capitalY * -1.5371385 + capitalZ * -0.4985314;
-        double g = capitalX * -0.9692660 + capitalY * 1.8760108 + capitalZ * 0.0415560;
-        double b = capitalX * 0.0556434 + capitalY * -0.2040259 + capitalZ * 1.0572252;
+        double r = (capitalX * 3.2404542) + (capitalY * -1.5371385) + (capitalZ * -0.4985314);
+        double g = (capitalX * -0.9692660) + (capitalY * 1.8760108) + (capitalZ * 0.0415560);
+        double b = (capitalX * 0.0556434) + (capitalY * -0.2040259) + (capitalZ * 1.0572252);
 
         // A lamp can be told to sit outside sRGB's triangle, which comes back as a negative
         // component. Lifting every channel by the shortfall desaturates towards white instead of
@@ -123,17 +153,19 @@ public static class SceneSwatch
             b -= lowest;
         }
 
-        // Likewise for overflow: scale the set down together rather than clamping channels
-        // independently, which would shift the hue.
+        // Scale the set together so the brightest channel sits at 1 — the most intense version of
+        // this hue a screen can show. Scaling together rather than clamping each channel is what
+        // keeps the hue; clamping independently would shift it.
         double highest = Math.Max(r, Math.Max(g, b));
-        if (highest > 1)
-        {
-            r /= highest;
-            g /= highest;
-            b /= highest;
-        }
+        if (highest <= 0)
+            return new SwatchColor(0, 0, 0);
 
-        return new SwatchColor(ToByte(r), ToByte(g), ToByte(b));
+        r /= highest;
+        g /= highest;
+        b /= highest;
+
+        // Now brightness, as the only thing scaling the result.
+        return new SwatchColor(ToByte(r * brightness), ToByte(g * brightness), ToByte(b * brightness));
     }
 
     /// <summary>

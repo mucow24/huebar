@@ -67,8 +67,13 @@ public class SceneSwatchTests
         var half = SceneSwatch.FromXy(WhiteX, WhiteY, brightness: 0.5);
 
         Assert.InRange(half.R, 180, 195);
-        Assert.Equal(half.R, half.G);
-        Assert.Equal(half.R, half.B);
+
+        // Neutral to within a rounding unit rather than bit-exact: D65 does not land exactly on
+        // (1,1,1) through the sRGB matrix, and normalising the chromaticity before applying
+        // brightness carries that fraction into the result. A one-step difference between channels
+        // is invisible; asserting exact equality would be pinning an artifact of the arithmetic.
+        Assert.InRange(Math.Abs(half.R - half.G), 0, 1);
+        Assert.InRange(Math.Abs(half.R - half.B), 0, 1);
     }
 
     [Fact]
@@ -101,6 +106,56 @@ public class SceneSwatchTests
             SceneSwatch.FromXy(WhiteX, WhiteY, 1.0),
             SceneSwatch.FromXy(WhiteX, WhiteY, 5.0));
         Assert.Equal(new SwatchColor(0, 0, 0), SceneSwatch.FromXy(WhiteX, WhiteY, -1.0));
+    }
+
+    // ---- Brightness at saturated colours --------------------------------------
+    //
+    // Every other brightness test here uses the D65 white point, which is the one chromaticity
+    // where the gamut normalisation in FromXy never fires — so a suite made only of those agrees
+    // with a conversion that discards brightness entirely for coloured light. These ask the
+    // question where it can actually go wrong.
+
+    /// <summary>A saturated orange-red well outside sRGB's triangle, of the sort a Hue lamp
+    /// genuinely produces.</summary>
+    private const double DeepX = 0.675, DeepY = 0.322;
+
+    [Fact]
+    public void A_saturated_colour_gets_dimmer_as_brightness_falls()
+    {
+        var full = SceneSwatch.FromXy(DeepX, DeepY, 1.0);
+        var most = SceneSwatch.FromXy(DeepX, DeepY, 0.75);
+        var half = SceneSwatch.FromXy(DeepX, DeepY, 0.5);
+        var quarter = SceneSwatch.FromXy(DeepX, DeepY, 0.25);
+
+        static int Sum(SwatchColor c) => c.R + c.G + c.B;
+
+        Assert.True(Sum(most) < Sum(full), $"0.75 should be dimmer than 1.0: {most} vs {full}");
+        Assert.True(Sum(half) < Sum(most), $"0.5 should be dimmer than 0.75: {half} vs {most}");
+        Assert.True(Sum(quarter) < Sum(half), $"0.25 should be dimmer than 0.5: {quarter} vs {half}");
+    }
+
+    [Fact]
+    public void A_dimmed_colour_temperature_is_dimmer_than_a_bright_one()
+    {
+        // 447 mirek is ~2240K, warm enough that the normalisation fires — unlike the near-neutral
+        // whites the other colour-temperature tests use.
+        var dim = SceneSwatch.FromMirek(447, 0.3);
+        var bright = SceneSwatch.FromMirek(447, 1.0);
+
+        Assert.True(
+            dim.R + dim.G + dim.B < bright.R + bright.G + bright.B,
+            $"30% should be dimmer than 100%: {dim} vs {bright}");
+    }
+
+    [Fact]
+    public void Dimming_a_saturated_colour_keeps_its_hue()
+    {
+        // Dimming must scale the colour, not desaturate it towards grey or shift it.
+        var full = SceneSwatch.FromXy(DeepX, DeepY, 1.0);
+        var dim = SceneSwatch.FromXy(DeepX, DeepY, 0.3);
+
+        Assert.True(dim.R > dim.G && dim.R > dim.B, $"still red at 30%: {dim}");
+        Assert.Equal(255, full.R);
     }
 
     // ---- Colour temperature ---------------------------------------------------
@@ -145,6 +200,63 @@ public class SceneSwatchTests
     {
         Assert.Equal(new SwatchColor(0, 0, 0), SceneSwatch.FromMirek(0, 1.0));
         Assert.Equal(new SwatchColor(0, 0, 0), SceneSwatch.FromMirek(-5, 1.0));
+    }
+
+    // ---- Choosing which colours to show ---------------------------------------
+
+    private static SwatchColor[] Ramp(int count) =>
+        Enumerable.Range(0, count).Select(i => new SwatchColor((byte)(i * 10), 0, 0)).ToArray();
+
+    [Fact]
+    public void A_palette_that_already_fits_is_left_alone()
+    {
+        var colors = Ramp(3);
+
+        Assert.Equal(colors, SceneSwatch.Bands(colors, 4));
+    }
+
+    [Fact]
+    public void Sampling_always_keeps_the_first_and_last_colour()
+    {
+        // The bug this exists to prevent: scaling by Count rather than Count-1 takes the first
+        // `max` entries and silently drops the tail, which is the opposite of showing the range.
+        var colors = Ramp(5);
+
+        var bands = SceneSwatch.Bands(colors, 4);
+
+        Assert.Equal(4, bands.Count);
+        Assert.Equal(colors[0], bands[0]);
+        Assert.Equal(colors[^1], bands[^1]);
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(9)]
+    [InlineData(20)]
+    public void Sampling_spans_the_whole_palette_whatever_its_length(int paletteSize)
+    {
+        var colors = Ramp(paletteSize);
+
+        var bands = SceneSwatch.Bands(colors, 4);
+
+        Assert.Equal(4, bands.Count);
+        Assert.Equal(colors[0], bands[0]);
+        Assert.Equal(colors[^1], bands[^1]);
+        Assert.Equal(bands, bands.Distinct());  // and no entry sampled twice
+    }
+
+    [Fact]
+    public void Sampling_to_a_single_band_takes_the_first_colour()
+    {
+        Assert.Equal(new[] { Ramp(5)[0] }, SceneSwatch.Bands(Ramp(5), 1));
+    }
+
+    [Fact]
+    public void Sampling_nothing_yields_nothing()
+    {
+        Assert.Empty(SceneSwatch.Bands([], 4));
+        Assert.Empty(SceneSwatch.Bands(Ramp(3), 0));
     }
 
     // ---- Reading a palette ----------------------------------------------------
