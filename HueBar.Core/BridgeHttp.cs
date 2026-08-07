@@ -69,7 +69,7 @@ public sealed class BridgeTrustRegistry
         var key = Normalize(host);
         _firstUse.TryRemove(key, out _);
 
-        // The observed name is scratch space for the caller to reconcile against /config while the
+        // The observed name is scratch space for the caller to reconcile against the bridge resource while the
         // window is open. Clearing it here as well as in BeginFirstUse keeps it from outliving the
         // only state in which reading it means anything.
         _observed.TryRemove(key, out _);
@@ -78,7 +78,7 @@ public sealed class BridgeTrustRegistry
     public bool IsFirstUse(string host) => _firstUse.ContainsKey(Normalize(host));
 
     /// <summary>The bridge id the certificate at <paramref name="host"/> presented during a
-    /// first-contact window. The caller compares it against the id <c>/config</c> reports and pins
+    /// first-contact window. The caller compares it against the id the bridge resource reports and pins
     /// only when the two agree.</summary>
     public string? ObservedIdFor(string host) =>
         _observed.TryGetValue(Normalize(host), out var id) ? id : null;

@@ -29,7 +29,7 @@ public class AppSettingsTests : IDisposable
     }
 
     private static BridgeEntry Bridge(string id, string ip = "10.0.0.5", string user = "KEY", string? name = null)
-        => new() { Id = id, BridgeIp = ip, Username = user, Name = name };
+        => new() { Id = id, BridgeIp = ip, ApplicationKey = user, Name = name };
 
     // ---- BridgeEntry ----------------------------------------------------------
 
@@ -42,7 +42,7 @@ public class AppSettingsTests : IDisposable
     [InlineData("   ", "KEY", false)]
     public void BridgeEntry_IsUsable_requires_both_ip_and_key(string? ip, string? key, bool expected)
     {
-        var entry = new BridgeEntry { BridgeIp = ip ?? "", Username = key ?? "" };
+        var entry = new BridgeEntry { BridgeIp = ip ?? "", ApplicationKey = key ?? "" };
 
         Assert.Equal(expected, entry.IsUsable);
     }
@@ -119,7 +119,7 @@ public class AppSettingsTests : IDisposable
 
         var entry = Assert.Single(settings.Bridges);
         Assert.Equal("1.2.3.9", entry.BridgeIp);
-        Assert.Equal("key2", entry.Username);
+        Assert.Equal("key2", entry.ApplicationKey);
         Assert.Equal("Studio", entry.Name); // null name must not clobber the existing one
     }
 
@@ -133,7 +133,7 @@ public class AppSettingsTests : IDisposable
 
         var entry = Assert.Single(settings.Bridges); // no duplicate
         Assert.Equal("001788fffe123456", entry.Id);
-        Assert.Equal("new", entry.Username);
+        Assert.Equal("new", entry.ApplicationKey);
         Assert.Equal("Living room", entry.Name);
         Assert.Equal("001788fffe123456", settings.ActiveBridgeId);
     }
@@ -226,7 +226,7 @@ public class AppSettingsTests : IDisposable
         Assert.Equal(2, loaded.Bridges.Count);
         Assert.Equal("id-A", loaded.ActiveBridgeId);
         Assert.Equal("Living room", loaded.ActiveBridge!.Name);
-        Assert.Equal("keyB", loaded.Bridges.Single(b => b.Id == "id-B").Username);
+        Assert.Equal("keyB", loaded.Bridges.Single(b => b.Id == "id-B").ApplicationKey);
         Assert.False(loaded.IncludeZones);
         Assert.True(loaded.IsConnected);
     }
@@ -297,7 +297,7 @@ public class AppSettingsTests : IDisposable
 
         var entry = Assert.Single(settings.Bridges);
         Assert.Equal("1.2.3.4", entry.BridgeIp);
-        Assert.Equal("legacyKey", entry.Username);
+        Assert.Equal("legacyKey", entry.ApplicationKey);
         Assert.Equal("1.2.3.4", entry.Id); // no bridgeid in a legacy file; the IP stands in
         Assert.Equal("1.2.3.4", settings.ActiveBridgeId);
         Assert.True(settings.IsConnected);
@@ -329,5 +329,69 @@ public class AppSettingsTests : IDisposable
         var settings = AppSettings.Load(_path);
 
         Assert.True(settings.IncludeZones);
+    }
+
+    // ---- The v1 → v2 key rename ---------------------------------------------
+
+    [Fact]
+    public void A_bridge_saved_under_the_old_username_field_keeps_working()
+    {
+        // The shape every existing installation has on disk: a multi-bridge file whose entries name
+        // the key "Username", written before v2 made it an application key. Without the migration
+        // the key lands in a property nothing reads, every bridge reports itself unusable, and the
+        // user is sent to press a link button they should never have had to touch.
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(_path, """
+        {
+          "Bridges": [
+            { "Id": "001788FFFE2A6682", "BridgeIp": "192.168.4.123", "Username": "storedKey", "Name": "Hall" }
+          ],
+          "ActiveBridgeId": "001788FFFE2A6682"
+        }
+        """);
+
+        var settings = AppSettings.Load(_path);
+
+        var entry = Assert.Single(settings.Bridges);
+        Assert.Equal("storedKey", entry.ApplicationKey);
+        Assert.Equal("Hall", entry.Name);
+        Assert.True(entry.IsUsable);
+        Assert.True(settings.IsConnected);
+    }
+
+    [Fact]
+    public void A_migrated_key_is_written_back_under_its_new_name_only()
+    {
+        // Once migrated the old field must not linger: a file carrying both would let the two drift,
+        // and the next reader would have no way to tell which one was authoritative.
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(_path, """
+        { "Bridges": [ { "Id": "b1", "BridgeIp": "1.2.3.4", "Username": "storedKey" } ],
+          "ActiveBridgeId": "b1" }
+        """);
+
+        AppSettings.Load(_path).Save(_path);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(_path));
+        var bridge = doc.RootElement.GetProperty("Bridges")[0];
+        Assert.Equal("storedKey", bridge.GetProperty("ApplicationKey").GetString());
+        Assert.False(bridge.TryGetProperty("Username", out _));
+    }
+
+    [Fact]
+    public void An_explicit_application_key_wins_over_a_stale_username()
+    {
+        // A hand-edited or half-migrated file could carry both. The new field is the authoritative
+        // one; the legacy field must not overwrite it.
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(_path, """
+        { "Bridges": [ { "Id": "b1", "BridgeIp": "1.2.3.4",
+                         "ApplicationKey": "currentKey", "Username": "staleKey" } ],
+          "ActiveBridgeId": "b1" }
+        """);
+
+        var settings = AppSettings.Load(_path);
+
+        Assert.Equal("currentKey", Assert.Single(settings.Bridges).ApplicationKey);
     }
 }

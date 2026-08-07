@@ -12,17 +12,24 @@ namespace HueBar.Core;
 /// build time and total at runtime. Routing every call through a <see cref="JsonSerializerContext"/>
 /// makes the shapes statically known, which is what lets the app be published trimmed.
 ///
-/// <c>WhenWritingNull</c> matters for <see cref="HueGroupAction"/>: the bridge expects a
-/// single-key object, and this is what keeps the unset half out of the payload.
+/// Every CLIP v2 read is declared as its <see cref="HueResponse{T}"/> envelope rather than as a
+/// bare resource, because that envelope is what the bridge actually returns — the errors array
+/// arrives in the same body as the data and is read from the same deserialization.
 /// </summary>
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+// Discovery and pairing: not v2, and not shaped like it.
 [JsonSerializable(typeof(List<DiscoveredBridge>))]
 [JsonSerializable(typeof(List<HueApiResponse>))]
-[JsonSerializable(typeof(BridgeConfig))]
-[JsonSerializable(typeof(Dictionary<string, HueGroup>))]
-[JsonSerializable(typeof(Dictionary<string, HueScene>))]
 [JsonSerializable(typeof(HuePairRequest))]
-[JsonSerializable(typeof(HueGroupAction))]
+// CLIP v2 reads.
+[JsonSerializable(typeof(HueResponse<HueArea>))]
+[JsonSerializable(typeof(HueResponse<HueSceneResource>))]
+[JsonSerializable(typeof(HueResponse<HueBridgeResource>))]
+[JsonSerializable(typeof(HueResponse<HueDevice>))]
+[JsonSerializable(typeof(HueResponse<HueResourceReference>))]
+// CLIP v2 writes.
+[JsonSerializable(typeof(HueSceneRecall))]
+[JsonSerializable(typeof(HueGroupedLightPut))]
 public sealed partial class HueJsonContext : JsonSerializerContext
 {
 }

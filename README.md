@@ -13,11 +13,11 @@ sits in your notification area; click it to pick a **room** → **scene**.
   bridge's key is already stored. Credentials are saved to `%AppData%\HueBar\settings.json`.
 - **Rooms → scenes menu** — left- or right-click the tray icon to get a menu of the active
   bridge's rooms (and zones). Each room expands to its scenes; picking one activates it.
-- **Room icons** — each room carries an icon matched to the *class* your bridge reports for it
-  (Bedroom, Kitchen, Garden…), so renaming a room in the Hue app never changes its icon and
-  non-English names work exactly as well. Zones get a generic light-group icon. The artwork is
-  Google's Material Symbols, compiled into the app rather than shipped as a font — see
-  [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- **Room and zone icons** — each entry carries an icon matched to the *archetype* your bridge
+  reports for it (`bedroom`, `kitchen`, `garden`…), so renaming it in the Hue app never changes its
+  icon and non-English names work exactly as well. Zones are archetyped too, so they get real icons
+  rather than a generic one. The artwork is Google's Material Symbols, compiled into the app rather
+  than shipped as a font — see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **Light/dark** — nothing to configure. The menu and settings window are WinUI 3, so they
   follow your Windows app-theme setting, accent color and high-contrast mode automatically.
 
@@ -35,7 +35,7 @@ sits in your notification area; click it to pick a **room** → **scene**.
 
 | Project          | Target                          | Purpose                                                        |
 |------------------|---------------------------------|----------------------------------------------------------------|
-| `HueBar.Core`    | `net10.0`                       | Hue v1 API client, models, settings, room/scene mapper, tray menu model |
+| `HueBar.Core`    | `net10.0`                       | Hue v2 API client, models, settings, area/scene mapper, tray menu model |
 | `HueBar`         | `net10.0-windows10.0.19041.0`   | WinUI 3 shell: tray icon, `MenuFlyout`, settings window        |
 | `HueBar.Tests`   | `net10.0`                       | Dependency-free test runner for the logic in Core              |
 
@@ -122,7 +122,7 @@ without reading this.**
 actual shipped artifact, a trimmed single-file build strips `Microsoft.WinUI.dll` from 7 MB to
 303 KB and removes every concrete geometry projection — `PathGeometry`, `GeometryGroup`,
 `RectangleGeometry` and friends — leaving only the abstract `Geometry` base.
-[`RoomIconGeometry.For`](HueBar/RoomIconGeometry.cs) resolves one of those by name through
+[`AreaIconGeometry.For`](HueBar/AreaIconGeometry.cs) resolves one of those by name through
 `XamlBindingHelper.ConvertValue`, and it runs for every room submenu. Nothing catches this at
 build time, and the Core-only test suite structurally cannot see it. (Note the same check against
 a *folder* publish shows `Microsoft.WinUI.dll` untouched at 7 MB — measure the real artifact, not
@@ -171,13 +171,28 @@ This is a per-user shell setting; no app can opt itself out of it.
 
 ## Notes on the Hue API
 
-Uses the Hue **local API v1**, over HTTPS:
+Uses the Hue **local API v2** (CLIP over HTTPS). The application key travels in a
+`hue-application-key` header rather than in the path:
 
-- Discovery: `GET https://discovery.meethue.com/`
+- Discovery: `GET https://discovery.meethue.com/` — a cloud endpoint older than either API
 - Pair: `POST https://<bridge>/api` with `{"devicetype":"huebar#windows"}` (needs link button)
-- Rooms: `GET https://<bridge>/api/<key>/groups` (`type: "Room"` / `"Zone"`)
-- Scenes: `GET https://<bridge>/api/<key>/scenes` (`GroupScene`s link to a room via `group`)
-- Activate: `PUT https://<bridge>/api/<key>/groups/<id>/action` with `{"scene":"<id>"}`
+- Rooms / zones: `GET https://<bridge>/clip/v2/resource/room` and `/zone`
+- Scenes: `GET https://<bridge>/clip/v2/resource/scene` — each names its area via `group.rid`
+- Activate: `PUT https://<bridge>/clip/v2/resource/scene/<id>` with `{"recall":{"action":"active"}}`
+- All off: `PUT https://<bridge>/clip/v2/resource/grouped_light/<id>` with `{"on":{"on":false}}`
+- Bridge identity: `GET https://<bridge>/clip/v2/resource/bridge` → `bridge_id`
+
+Two things about v2 that shape the code. Every response is the same envelope —
+`{"errors":[…],"data":[…]}` — so failure arrives as a populated `errors` array rather than as a
+differently-shaped body, and resources carry their own id instead of being keyed by one. And a
+room or zone is switched through its `grouped_light` **service**, whose id is not the area's id.
+
+Pairing is the one call that is not v2: Signify kept `POST /api` as the v2 onboarding route, and
+the `username` it returns becomes the `hue-application-key`. That is their design, not a leftover.
+
+Rooms and zones are structurally identical in v2 — same fields, same archetype vocabulary, one
+`grouped_light` each — so HueBar models them as a single `Area` rather than forcing them apart the
+way v1 required. Zones consequently get proper icons, which under v1 they could not.
 
 ### Why HTTPS, and how the certificate is checked
 
@@ -201,13 +216,13 @@ Two roots, not one: an active CA (`CN=root-bridge`) and a published successor
 bridge starts presenting the other.
 
 Bridge ids are compared case-insensitively: cloud discovery reports them lower case and the
-bridge's own `/config` reports them upper case, so a case-sensitive check would reject a bridge
+bridge's own `the bridge resource` reports them upper case, so a case-sensitive check would reject a bridge
 purely on where its id came from.
 
 **First contact.** Pairing an address typed by hand has no id to check against yet. `BridgeHttp`
 opens a short first-contact window on that one address where (1) still applies but (2) is deferred:
 a genuine bridge is required, but not a specific one — the user picked which by typing the address.
-After pairing, the certificate's name and `/config`'s `bridgeid` are compared, and pairing is
+After pairing, the certificate's name and `the bridge resource`'s `bridgeid` are compared, and pairing is
 refused if they disagree. Self-signed certificates are never accepted at first contact.
 
 What first contact does **not** defend against: an on-path attacker who owns a genuine Hue bridge.

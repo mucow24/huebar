@@ -14,17 +14,19 @@ public class BridgeOnboardingTests
 {
     private const string BridgeId = "001788FFFE2A6682";
 
-    private static (HueClient, BridgeTrustRegistry, AppSettings) Fixture(
+    /// <summary>The validating transport, plus the state pairing writes into. Not a HueClient:
+    /// pairing runs before any application key exists, so clients are bound as they are needed —
+    /// exactly as the connect pane does it.</summary>
+    private static (HttpClient, BridgeTrustRegistry, AppSettings) Fixture(
         System.Security.Cryptography.X509Certificates.X509Certificate2 root)
     {
         var trust = new BridgeTrustRegistry();
-        var client = new HueClient(
-            BridgeHttp.CreateClient(trust, new BridgeCertificateValidator([root])));
-        return (client, trust, new AppSettings());
+        var http = BridgeHttp.CreateClient(trust, new BridgeCertificateValidator([root]));
+        return (http, trust, new AppSettings());
     }
 
     private static Task<BridgeOnboardingReport> Run(
-        HueClient client,
+        HttpClient http,
         AppSettings settings,
         BridgeTrustRegistry trust,
         string address,
@@ -33,8 +35,8 @@ public class BridgeOnboardingTests
             settings,
             trust,
             address,
-            token => client.PairAsync(address, ct: token),
-            (username, token) => client.GetBridgeConfigAsync(address, username, token),
+            token => HueClient.Unauthenticated(http).PairAsync(address, ct: token),
+            (applicationKey, token) => new HueClient(http, address, applicationKey).DescribeBridgeAsync(token),
             _ => Task.CompletedTask, // no waiting in tests
             ct);
 
@@ -43,12 +45,14 @@ public class BridgeOnboardingTests
     {
         using var root = TestCertificates.CreateEcRoot("root-bridge");
         await using var bridge = FakeBridge.Start(root, BridgeId);
-        var (client, trust, settings) = Fixture(root);
+        var (http, trust, settings) = Fixture(root);
 
-        var report = await Run(client, settings, trust, bridge.Address);
+        var report = await Run(http, settings, trust, bridge.Address);
 
         Assert.Equal(BridgeOnboardingResult.Connected, report.Result);
         Assert.Equal(BridgeId, report.Bridge!.Id);
+        // The two-hop bridge -> owner -> device name lookup, proven to land where it is displayed.
+        Assert.Equal("Fake Bridge", report.Bridge.Name);
         Assert.Equal(BridgeId, trust.PinnedIdFor(bridge.Address));
         Assert.False(trust.IsFirstUse(bridge.Address));
         Assert.True(settings.IsConnected);
@@ -63,7 +67,7 @@ public class BridgeOnboardingTests
         using var root = TestCertificates.CreateEcRoot("root-bridge");
         await using var bridge = FakeBridge.Start(root, BridgeId);
         bridge.LinkButtonPressed = false;
-        var (client, trust, settings) = Fixture(root);
+        var (http, trust, settings) = Fixture(root);
 
         int attempts = 0;
         var report = await BridgeOnboarding.RunAsync(
@@ -75,9 +79,9 @@ public class BridgeOnboardingTests
                 // Press the button on the third attempt, as a person eventually would.
                 if (++attempts == 3)
                     bridge.LinkButtonPressed = true;
-                return await client.PairAsync(bridge.Address, ct: token);
+                return await HueClient.Unauthenticated(http).PairAsync(bridge.Address, ct: token);
             },
-            (username, token) => client.GetBridgeConfigAsync(bridge.Address, username, token),
+            (applicationKey, token) => new HueClient(http, bridge.Address, applicationKey).DescribeBridgeAsync(token),
             _ => Task.CompletedTask,
             CancellationToken.None);
 
@@ -93,15 +97,15 @@ public class BridgeOnboardingTests
         using var root = TestCertificates.CreateEcRoot("root-bridge");
         await using var bridge = FakeBridge.Start(root, BridgeId);
         bridge.LinkButtonPressed = false;
-        var (client, trust, settings) = Fixture(root);
+        var (http, trust, settings) = Fixture(root);
 
         using var deadline = new CancellationTokenSource();
         var report = await BridgeOnboarding.RunAsync(
             settings,
             trust,
             bridge.Address,
-            token => client.PairAsync(bridge.Address, ct: token),
-            (username, token) => client.GetBridgeConfigAsync(bridge.Address, username, token),
+            token => HueClient.Unauthenticated(http).PairAsync(bridge.Address, ct: token),
+            (applicationKey, token) => new HueClient(http, bridge.Address, applicationKey).DescribeBridgeAsync(token),
             _ =>
             {
                 // The pairing deadline elapsing mid-wait, which arrives as a cancellation.
@@ -121,9 +125,9 @@ public class BridgeOnboardingTests
         using var root = TestCertificates.CreateEcRoot("root-bridge");
         await using var bridge = FakeBridge.Start(root, BridgeId);
         bridge.ReportedBridgeId = "001788FFFEAAAAAA";
-        var (client, trust, settings) = Fixture(root);
+        var (http, trust, settings) = Fixture(root);
 
-        var report = await Run(client, settings, trust, bridge.Address);
+        var report = await Run(http, settings, trust, bridge.Address);
 
         Assert.Equal(BridgeOnboardingResult.IdentityMismatch, report.Result);
         Assert.Equal(BridgeId, report.PresentedId);
@@ -141,10 +145,10 @@ public class BridgeOnboardingTests
         using var realRoot = TestCertificates.CreateEcRoot("root-bridge");
         using var impostorRoot = TestCertificates.CreateEcRoot("root-bridge");
         await using var impostor = FakeBridge.Start(impostorRoot, BridgeId);
-        var (client, trust, settings) = Fixture(realRoot);
+        var (http, trust, settings) = Fixture(realRoot);
 
         await Assert.ThrowsAnyAsync<Exception>(
-            () => Run(client, settings, trust, impostor.Address));
+            () => Run(http, settings, trust, impostor.Address));
 
         Assert.False(trust.IsFirstUse(impostor.Address));
         Assert.Empty(settings.Bridges);
@@ -156,10 +160,10 @@ public class BridgeOnboardingTests
         using var realRoot = TestCertificates.CreateEcRoot("root-bridge");
         using var impostorRoot = TestCertificates.CreateEcRoot("root-bridge");
         await using var impostor = FakeBridge.Start(impostorRoot, BridgeId);
-        var (client, trust, settings) = Fixture(realRoot);
+        var (http, trust, settings) = Fixture(realRoot);
 
         await Assert.ThrowsAnyAsync<Exception>(
-            () => Run(client, settings, trust, impostor.Address));
+            () => Run(http, settings, trust, impostor.Address));
 
         Assert.Equal(
             BridgeRejection.NotAGenuineBridge, trust.LastRejectionFor(impostor.Address)!.Reason);
@@ -173,15 +177,15 @@ public class BridgeOnboardingTests
         // the very next request is checked against, with no reload in between.
         using var root = TestCertificates.CreateEcRoot("root-bridge");
         await using var bridge = FakeBridge.Start(root, BridgeId);
-        var (client, trust, settings) = Fixture(root);
+        var (http, trust, settings) = Fixture(root);
 
-        var report = await Run(client, settings, trust, bridge.Address);
+        var report = await Run(http, settings, trust, bridge.Address);
         Assert.Equal(BridgeOnboardingResult.Connected, report.Result);
 
-        var groups = await client.GetGroupsAsync(bridge.Address, report.Bridge!.Username);
-        var scenes = await client.GetScenesAsync(bridge.Address, report.Bridge.Username);
-        var rooms = RoomSceneMapper.BuildRooms(groups, scenes);
+        var hue = new HueClient(http, bridge.Address, report.Bridge!.ApplicationKey);
+        var areas = AreaMapper.BuildAreas(
+            await hue.GetRoomsAsync(), await hue.GetZonesAsync(), await hue.GetScenesAsync());
 
-        Assert.Equal(["Hallway", "Lounge"], rooms.Select(r => r.Name));
+        Assert.Equal(["Downstairs", "Hallway", "Lounge"], areas.Select(a => a.Name));
     }
 }

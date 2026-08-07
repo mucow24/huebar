@@ -19,18 +19,30 @@ public partial class App : Application
     /// so it has to be populated before the first request goes out.</summary>
     private readonly BridgeTrustRegistry _trust = new();
 
-    private readonly HueClient _hue;
+    /// <summary>The validating transport, shared for the app's lifetime. A <see cref="HueClient"/>
+    /// binds it to one bridge's address and application key, so clients are cheap and made per
+    /// operation rather than held.</summary>
+    private readonly HttpClient _http;
 
     private TrayIcon? _tray;
     private AppSettings _settings = null!;
-    private List<Room> _rooms = new();
+    private List<Area> _areas = new();
     private SettingsWindow? _settingsWindow;
     private bool _refreshing;
 
     public App()
     {
         InitializeComponent();
-        _hue = new HueClient(_trust);
+        _http = BridgeHttp.CreateClient(_trust);
+    }
+
+    /// <summary>A client for the active bridge, or null when there is nothing usable to talk to.</summary>
+    private HueClient? ActiveClient()
+    {
+        var bridge = _settings.ActiveBridge;
+        return bridge is { IsUsable: true }
+            ? new HueClient(_http, bridge.BridgeIp, bridge.ApplicationKey)
+            : null;
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -76,7 +88,7 @@ public partial class App : Application
     {
         // Show immediately from cached data, then refresh in the background so the *next* open
         // reflects anything changed in the Hue app.
-        var nodes = TrayMenuModel.Build(_settings.IsConnected, _rooms);
+        var nodes = TrayMenuModel.Build(_settings.IsConnected, _areas);
         _tray?.ShowFlyout(TrayMenuFlyout.Build(nodes, Invoke), anchorPoint);
         _ = RefreshInBackgroundAsync();
     }
@@ -89,14 +101,14 @@ public partial class App : Application
             // TrayMenuModelTests.Room_targeting_commands_always_carry_the_ids_they_need); a null
             // here would mean the model changed without its tests, so drop the click rather than
             // throwing out of an async void handler.
-            case TrayCommand.ActivateScene when item.RoomId is not null && item.SceneId is not null:
-                await ActivateAsync(item.RoomId, item.SceneId, item.Text);
+            case TrayCommand.ActivateScene when item.SceneId is not null:
+                await ActivateAsync(item.SceneId, item.Text);
                 break;
-            case TrayCommand.TurnRoomOff when item.RoomId is not null:
-                await TurnRoomOffAsync(item.RoomId);
+            case TrayCommand.TurnAreaOff when item.GroupedLightId is not null:
+                await TurnAreaOffAsync(item.GroupedLightId);
                 break;
             case TrayCommand.Refresh:
-                await RefreshRoomsAsync();
+                await RefreshAreasAsync();
                 break;
             case TrayCommand.OpenSettings:
                 ShowSettings();
@@ -107,14 +119,13 @@ public partial class App : Application
         }
     }
 
-    private async Task ActivateAsync(string roomId, string sceneId, string sceneName)
+    private async Task ActivateAsync(string sceneId, string sceneName)
     {
-        var bridge = _settings.ActiveBridge;
-        if (bridge is not { IsUsable: true })
+        if (ActiveClient() is not { } hue)
             return;
         try
         {
-            bool ok = await _hue.ActivateSceneAsync(bridge.BridgeIp, bridge.Username, roomId, sceneId);
+            bool ok = await hue.RecallSceneAsync(sceneId);
             if (!ok)
                 Notify($"Couldn't activate \"{sceneName}\".", BalloonKind.Warning);
         }
@@ -124,16 +135,15 @@ public partial class App : Application
         }
     }
 
-    private async Task TurnRoomOffAsync(string roomId)
+    private async Task TurnAreaOffAsync(string groupedLightId)
     {
-        var bridge = _settings.ActiveBridge;
-        if (bridge is not { IsUsable: true })
+        if (ActiveClient() is not { } hue)
             return;
 
-        string name = _rooms.FirstOrDefault(r => r.Id == roomId)?.Name ?? "room";
+        string name = _areas.FirstOrDefault(a => a.GroupedLightId == groupedLightId)?.Name ?? "room";
         try
         {
-            bool ok = await _hue.TurnGroupOffAsync(bridge.BridgeIp, bridge.Username, roomId);
+            bool ok = await hue.TurnGroupedLightOffAsync(groupedLightId);
             if (!ok)
                 Notify($"Couldn't turn off \"{name}\".", BalloonKind.Warning);
         }
@@ -155,7 +165,7 @@ public partial class App : Application
         _refreshing = true;
         try
         {
-            await RefreshRoomsAsync(notifyOnFailure: false);
+            await RefreshAreasAsync(notifyOnFailure: false);
         }
         finally
         {
@@ -163,16 +173,16 @@ public partial class App : Application
         }
     }
 
-    private async Task RefreshRoomsAsync(bool notifyOnFailure = true)
+    private async Task RefreshAreasAsync(bool notifyOnFailure = true)
     {
-        var bridge = _settings.ActiveBridge;
-        if (bridge is not { IsUsable: true })
+        if (ActiveClient() is not { } hue)
             return;
         try
         {
-            var groups = await _hue.GetGroupsAsync(bridge.BridgeIp, bridge.Username);
-            var scenes = await _hue.GetScenesAsync(bridge.BridgeIp, bridge.Username);
-            _rooms = RoomSceneMapper.BuildRooms(groups, scenes, _settings.IncludeZones);
+            var rooms = await hue.GetRoomsAsync();
+            var zones = await hue.GetZonesAsync();
+            var scenes = await hue.GetScenesAsync();
+            _areas = AreaMapper.BuildAreas(rooms, zones, scenes, _settings.IncludeZones);
         }
         catch (Exception ex)
         {
@@ -189,7 +199,7 @@ public partial class App : Application
             return;
         }
 
-        _settingsWindow = new SettingsWindow(_hue, _settings, _trust);
+        _settingsWindow = new SettingsWindow(_http, _settings, _trust);
         _settingsWindow.Closed += async (_, _) =>
         {
             _settingsWindow = null;
@@ -203,7 +213,7 @@ public partial class App : Application
             _settings = AppSettings.Load();
             BridgeDirectory.SyncTrust(_settings, _trust);
             if (_settings.IsConnected)
-                await RefreshRoomsAsync();
+                await RefreshAreasAsync();
         };
         _settingsWindow.Activate();
     }

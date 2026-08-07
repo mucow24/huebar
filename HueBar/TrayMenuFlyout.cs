@@ -67,7 +67,7 @@ internal static class TrayMenuFlyout
                     // The icon column is the system's: it sits ahead of the text, aligns itself
                     // across the whole flyout and takes the menu's foreground brush, so a room
                     // icon follows light, dark and high contrast without being told to.
-                    sub.Icon = RoomIconGeometry.For(submenu.Icon);
+                    sub.Icon = AreaIconGeometry.For(submenu.Icon);
                     foreach (var child in BuildItems(submenu.Items, invoke))
                         sub.Items.Add(child);
                     yield return sub;
