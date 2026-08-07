@@ -5,16 +5,38 @@ using System.Text.Json.Serialization.Metadata;
 namespace HueBar.Core;
 
 /// <summary>
-/// Thin async client for the Philips Hue local API v1 (CLIP over plain HTTP).
-/// All calls are best-effort and surface failures as exceptions or typed results.
+/// Thin async client for the Philips Hue local API v1 (CLIP over HTTPS). All calls are best-effort
+/// and surface failures as exceptions or typed results.
+///
+/// <para>The transport is supplied rather than built here, because a bridge's certificate can only
+/// be judged against the bridge id expected at that address — see <see cref="BridgeHttp"/>.</para>
 /// </summary>
 public sealed class HueClient
 {
     private readonly HttpClient _http;
 
-    public HueClient(HttpClient? http = null)
+    /// <summary>
+    /// The production constructor: builds a client that validates bridge certificates against
+    /// Signify's roots, consulting <paramref name="registry"/> for which bridge is expected where.
+    /// </summary>
+    public HueClient(BridgeTrustRegistry registry)
+        : this(BridgeHttp.CreateClient(registry))
     {
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+    }
+
+    /// <summary>
+    /// Takes an already-configured client. Tests use this to substitute the transport.
+    /// </summary>
+    /// <remarks>
+    /// There is deliberately no parameterless overload. One would have to invent an
+    /// <see cref="HttpClient"/>, and the only one available to invent is a bare one with no
+    /// certificate validation attached — which works perfectly against a real bridge while checking
+    /// nothing at all. Requiring the caller to supply either a registry or a client makes that
+    /// mistake a compile error instead of a silent downgrade.
+    /// </remarks>
+    public HueClient(HttpClient http)
+    {
+        _http = http;
     }
 
     /// <summary>Cloud discovery. Returns an empty list on any failure (network, rate-limit, none found).</summary>
@@ -38,7 +60,7 @@ public sealed class HueClient
     /// </summary>
     public async Task<PairResult> PairAsync(string bridgeIp, string appName = "huebar", string deviceName = "windows", CancellationToken ct = default)
     {
-        var url = $"http://{bridgeIp}/api";
+        var url = $"https://{bridgeIp}/api";
         var payload = JsonSerializer.Serialize(
             new HuePairRequest { DeviceType = $"{appName}#{deviceName}" },
             HueJsonContext.Default.HuePairRequest);
@@ -66,7 +88,7 @@ public sealed class HueClient
     {
         try
         {
-            var body = await _http.GetStringAsync($"http://{bridgeIp}/api/{username}/config", ct);
+            var body = await _http.GetStringAsync($"https://{bridgeIp}/api/{username}/config", ct);
             // A bad key makes the bridge return an error *array*; there is no config object to read.
             if (body.TrimStart().StartsWith('['))
                 return null;
@@ -80,13 +102,13 @@ public sealed class HueClient
 
     public async Task<Dictionary<string, HueGroup>> GetGroupsAsync(string bridgeIp, string username, CancellationToken ct = default)
     {
-        var body = await _http.GetStringAsync($"http://{bridgeIp}/api/{username}/groups", ct);
+        var body = await _http.GetStringAsync($"https://{bridgeIp}/api/{username}/groups", ct);
         return ParseObjectOrThrow(body, HueJsonContext.Default.DictionaryStringHueGroup);
     }
 
     public async Task<Dictionary<string, HueScene>> GetScenesAsync(string bridgeIp, string username, CancellationToken ct = default)
     {
-        var body = await _http.GetStringAsync($"http://{bridgeIp}/api/{username}/scenes", ct);
+        var body = await _http.GetStringAsync($"https://{bridgeIp}/api/{username}/scenes", ct);
         return ParseObjectOrThrow(body, HueJsonContext.Default.DictionaryStringHueScene);
     }
 
@@ -104,7 +126,7 @@ public sealed class HueClient
     /// </summary>
     private async Task<bool> SendGroupActionAsync(string bridgeIp, string username, string groupId, HueGroupAction action, CancellationToken ct)
     {
-        var url = $"http://{bridgeIp}/api/{username}/groups/{groupId}/action";
+        var url = $"https://{bridgeIp}/api/{username}/groups/{groupId}/action";
         var payload = JsonSerializer.Serialize(action, HueJsonContext.Default.HueGroupAction);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var resp = await _http.PutAsync(url, content, ct);

@@ -171,10 +171,57 @@ This is a per-user shell setting; no app can opt itself out of it.
 
 ## Notes on the Hue API
 
-Uses the Hue **local API v1** (plain HTTP) for MVP simplicity:
+Uses the Hue **local API v1**, over HTTPS:
 
 - Discovery: `GET https://discovery.meethue.com/`
-- Pair: `POST http://<bridge>/api` with `{"devicetype":"huebar#windows"}` (needs link button)
-- Rooms: `GET http://<bridge>/api/<key>/groups` (`type: "Room"` / `"Zone"`)
-- Scenes: `GET http://<bridge>/api/<key>/scenes` (`GroupScene`s link to a room via `group`)
-- Activate: `PUT http://<bridge>/api/<key>/groups/<id>/action` with `{"scene":"<id>"}`
+- Pair: `POST https://<bridge>/api` with `{"devicetype":"huebar#windows"}` (needs link button)
+- Rooms: `GET https://<bridge>/api/<key>/groups` (`type: "Room"` / `"Zone"`)
+- Scenes: `GET https://<bridge>/api/<key>/scenes` (`GroupScene`s link to a room via `group`)
+- Activate: `PUT https://<bridge>/api/<key>/groups/<id>/action` with `{"scene":"<id>"}`
+
+### Why HTTPS, and how the certificate is checked
+
+Signify have said plain HTTP will be blocked once every bridge carries a signed certificate
+([New Hue API](https://developers.meethue.com/new-hue-api/)), so HTTP was a shrinking runway
+regardless of which API version we're on.
+
+Bridges are reached by IP, and a bridge's certificate names its **bridge id** rather than any
+address — so the platform's own hostname check can never pass, and it is *replaced* rather than
+suppressed. `BridgeCertificateValidator` checks two things instead:
+
+1. the certificate chains to one of Signify's two published root CAs, both inlined in
+   `HueRootCertificates`; and
+2. its common name is the bridge id pinned to that address.
+
+Only Signify can issue a certificate that satisfies (1), and they only issue them to Hue bridges,
+so (1) alone establishes "this is a genuine bridge". (2) establishes *which* one.
+
+Two roots, not one: an active CA (`CN=root-bridge`) and a published successor
+(`CN=Hue Root CA 01`). Trusting only the active one produces an app that works until the day a
+bridge starts presenting the other.
+
+Bridge ids are compared case-insensitively: cloud discovery reports them lower case and the
+bridge's own `/config` reports them upper case, so a case-sensitive check would reject a bridge
+purely on where its id came from.
+
+**First contact.** Pairing an address typed by hand has no id to check against yet. `BridgeHttp`
+opens a short first-contact window on that one address where (1) still applies but (2) is deferred:
+a genuine bridge is required, but not a specific one — the user picked which by typing the address.
+After pairing, the certificate's name and `/config`'s `bridgeid` are compared, and pairing is
+refused if they disagree. Self-signed certificates are never accepted at first contact.
+
+What first contact does **not** defend against: an on-path attacker who owns a genuine Hue bridge.
+Their certificate chains to Signify's root and their `bridgeid` agrees with it, because both claims
+come from real hardware they hold — so both checks pass. This is inherent to having no id to pin
+against the first time you meet an address, and it is bounded by the user typing that address on
+their own network. It ends the moment pairing completes: from then on the id is pinned, and the
+same attacker is refused. Closing it entirely would mean having the user type the bridge id printed
+on the device and requiring the certificate to match, which is not currently implemented.
+
+Bridge certificates are issued directly by the root today, so the chain is two elements. Any
+certificates a bridge sends alongside its leaf are still passed to the chain builder as path
+candidates, so issuance through an intermediate would keep working rather than failing everywhere
+at once. They confer no trust of their own — the path must still end at one of the roots above.
+
+Pins and the saved bridge list are moved together through `BridgeDirectory`, so forgetting a bridge
+cannot leave its identity guarding an address that a replacement bridge later occupies.

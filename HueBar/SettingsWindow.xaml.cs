@@ -29,12 +29,18 @@ public sealed partial class SettingsWindow : Window
 
     private readonly HueClient _hue;
     private readonly AppSettings _settings;
+
+    /// <summary>Shared with the app so a bridge paired here is trusted by the tray's client too,
+    /// without either having to reload the other's state.</summary>
+    private readonly BridgeTrustRegistry _trust;
+
     private CancellationTokenSource? _cts;
 
-    public SettingsWindow(HueClient hue, AppSettings settings)
+    public SettingsWindow(HueClient hue, AppSettings settings, BridgeTrustRegistry trust)
     {
         _hue = hue;
         _settings = settings;
+        _trust = trust;
 
         InitializeComponent();
 
@@ -158,7 +164,7 @@ public sealed partial class SettingsWindow : Window
     {
         if (sender is HyperlinkButton { Tag: string id })
         {
-            _settings.RemoveBridge(id);
+            BridgeDirectory.Forget(_settings, _trust, id);
             _settings.Save();
             RenderBridges();
             SetStatus(_settings.Bridges.Count == 0
@@ -230,35 +236,39 @@ public sealed partial class SettingsWindow : Window
 
         try
         {
-            // The retry/timeout/link-button loop lives in HueBar.Core.BridgePairing (unit-tested);
-            // here we just drive it with the real client + clock and map the outcome to status text.
-            var outcome = await BridgePairing.RunAsync(
+            // The whole sequence — open first contact, run the link-button loop, reconcile the
+            // certificate against /config, save, pin, close first contact — lives in
+            // HueBar.Core.BridgeOnboarding so it is executed by tests rather than reproduced by
+            // them. All that is left here is turning the report into a sentence.
+            var report = await BridgeOnboarding.RunAsync(
+                _settings,
+                _trust,
+                ip,
                 ct => _hue.PairAsync(ip, ct: ct),
+                (username, ct) => _hue.GetBridgeConfigAsync(ip, username, ct),
                 ct => Task.Delay(1500, ct),
                 _cts.Token);
 
-            switch (outcome.Status)
+            switch (report.Result)
             {
-                case PairingStatus.Connected:
-                    var username = outcome.Username ?? "";
-                    // Best-effort enrichment: the bridge's own name gives the list a friendly label,
-                    // and its bridgeid a stable key. If the bridge doesn't answer, fall back to the
-                    // IP as the id and no name — pairing already succeeded, so never fail on this.
-                    var config = await _hue.GetBridgeConfigAsync(ip, username);
-                    var id = !string.IsNullOrWhiteSpace(config?.BridgeId) ? config!.BridgeId! : ip;
-                    _settings.AddOrUpdateBridge(id, ip, username, config?.Name);
+                case BridgeOnboardingResult.Connected:
                     _settings.Save();
-
                     _ipBox.Text = "";
                     RenderBridges();
                     SetStatus($"Connected to {_settings.ActiveBridge!.DisplayName}. Add another bridge, or close this window.");
                     break;
 
-                case PairingStatus.BridgeError:
-                    SetStatus($"Bridge error: {outcome.ErrorMessage}");
+                case BridgeOnboardingResult.IdentityMismatch:
+                    SetStatus(
+                        $"Refused: the certificate at {ip} identifies bridge {report.PresentedId}, "
+                        + $"but the bridge reports {report.ReportedId}. Not adding it.");
                     break;
 
-                case PairingStatus.TimedOut:
+                case BridgeOnboardingResult.BridgeError:
+                    SetStatus($"Bridge error: {report.ErrorMessage}");
+                    break;
+
+                case BridgeOnboardingResult.TimedOut:
                     SetStatus("Timed out waiting for the link button. Press it, then click Connect again.");
                     break;
             }
@@ -271,7 +281,11 @@ public sealed partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus($"Connection failed: {ex.Message}. Check the IP address and that the bridge is reachable.");
+            // A refused certificate arrives here as a generic transport failure. If the validator
+            // refused it, say what it actually objected to rather than blaming the network.
+            SetStatus(
+                BridgeHttp.DescribeLastRejection(_trust, ip)
+                ?? $"Connection failed: {ex.Message}. Check the IP address and that the bridge is reachable.");
         }
         finally
         {

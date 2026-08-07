@@ -15,7 +15,11 @@ namespace HueBar;
 /// </summary>
 public partial class App : Application
 {
-    private readonly HueClient _hue = new();
+    /// <summary>Which bridge is expected at which address. Consulted from inside the TLS handshake,
+    /// so it has to be populated before the first request goes out.</summary>
+    private readonly BridgeTrustRegistry _trust = new();
+
+    private readonly HueClient _hue;
 
     private TrayIcon? _tray;
     private AppSettings _settings = null!;
@@ -23,11 +27,16 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private bool _refreshing;
 
-    public App() => InitializeComponent();
+    public App()
+    {
+        InitializeComponent();
+        _hue = new HueClient(_trust);
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         _settings = AppSettings.Load();
+        BridgeDirectory.SyncTrust(_settings, _trust);
 
         // Opens the connect pane directly (handy for reconnecting, and for checking the dialog
         // layout in isolation): HueBar.exe --settings
@@ -180,7 +189,7 @@ public partial class App : Application
             return;
         }
 
-        _settingsWindow = new SettingsWindow(_hue, _settings);
+        _settingsWindow = new SettingsWindow(_hue, _settings, _trust);
         _settingsWindow.Closed += async (_, _) =>
         {
             _settingsWindow = null;
@@ -192,6 +201,7 @@ public partial class App : Application
 
             // Settings may have changed (new pairing); reload and refresh the menu data.
             _settings = AppSettings.Load();
+            BridgeDirectory.SyncTrust(_settings, _trust);
             if (_settings.IsConnected)
                 await RefreshRoomsAsync();
         };
