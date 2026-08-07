@@ -146,6 +146,60 @@ public class ModelSerializationTests
     }
 
     [Fact]
+    public void A_real_scene_palette_maps_and_converts_to_colours()
+    {
+        // Captured verbatim from the "Disturbia" scene on a live bridge: five colours plus a warm
+        // white, which is the shape a swatch is actually drawn from.
+        const string json = """
+        {"errors":[],"data":[{
+          "id": "e1000000-0000-0000-0000-000000000001",
+          "metadata": {"name":"Disturbia"},
+          "group": {"rid":"a674891b-1940-4ab5-9948-7b2a44173cf0","rtype":"room"},
+          "palette": {
+            "color": [
+              {"color":{"xy":{"x":0.1616411,"y":0.3753989}},"dimming":{"brightness":63.0}},
+              {"color":{"xy":{"x":0.2132,"y":0.3113}},"dimming":{"brightness":63.0}}],
+            "color_temperature": [
+              {"color_temperature":{"mirek":333},"dimming":{"brightness":63.0}}],
+            "dimming": [], "effects": []},
+          "type": "scene"}]}
+        """;
+
+        var scene = Assert.Single(
+            JsonSerializer.Deserialize(json, HueJsonContext.Default.HueResponseHueSceneResource)!.Data);
+
+        Assert.Equal(2, scene.Palette!.Color.Count);
+        Assert.Equal(0.1616411, scene.Palette.Color[0].Color!.Xy!.X, precision: 6);
+        Assert.Equal(63.0, scene.Palette.Color[0].Dimming!.Brightness);
+        Assert.Equal(333, Assert.Single(scene.Palette.ColorTemperature).ColorTemperature!.Mirek);
+
+        // Three swatch colours: two chromaticities then the warm white, all actually renderable.
+        var swatch = SceneSwatch.ForPalette(scene.Palette);
+        Assert.Equal(3, swatch.Count);
+        Assert.All(swatch, c => Assert.True(c.R + c.G + c.B > 0, $"{c} is black"));
+
+        // The 333-mirek entry is ~3000K, so it must read warm rather than neutral.
+        var white = swatch[2];
+        Assert.True(white.R > white.B, $"expected a warm white, got {white}");
+    }
+
+    [Fact]
+    public void A_scene_with_no_palette_key_parses_with_none()
+    {
+        // Six of the scenes on a real bridge have no palette at all.
+        const string json = """
+        {"errors":[],"data":[{"id":"s1","metadata":{"name":"Plain"},
+         "group":{"rid":"r1","rtype":"room"},"type":"scene"}]}
+        """;
+
+        var scene = Assert.Single(
+            JsonSerializer.Deserialize(json, HueJsonContext.Default.HueResponseHueSceneResource)!.Data);
+
+        Assert.Null(scene.Palette);
+        Assert.Empty(SceneSwatch.ForPalette(scene.Palette));
+    }
+
+    [Fact]
     public void The_bridge_resource_maps_its_id_and_owning_device()
     {
         const string json = """

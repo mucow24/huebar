@@ -23,11 +23,14 @@ public abstract record TrayMenuNode;
 /// id accompanies it.</param>
 /// <param name="GroupedLightId">Target <c>grouped_light</c> service, for
 /// <see cref="TrayCommand.TurnAreaOff"/>. Distinct from the area's own id.</param>
+/// <param name="Swatch">The scene's colours, for the icon slot ahead of the label. Empty for
+/// everything that is not a scene, and for scenes the bridge gives no palette for.</param>
 public sealed record TrayMenuItem(
     string Text,
     TrayCommand Command,
     string? SceneId = null,
-    string? GroupedLightId = null) : TrayMenuNode;
+    string? GroupedLightId = null,
+    IReadOnlyList<SwatchColor>? Swatch = null) : TrayMenuNode;
 
 /// <summary>A non-clickable entry that just states something ("No rooms found").</summary>
 public sealed record TrayMenuLabel(string Text) : TrayMenuNode;
@@ -99,7 +102,8 @@ public static class TrayMenuModel
             items.Add(new TrayMenuLabel("No scenes"));
         else
             foreach (var scene in area.Scenes)
-                items.Add(new TrayMenuItem(scene.Name, TrayCommand.ActivateScene, SceneId: scene.Id));
+                items.Add(new TrayMenuItem(
+                    scene.Name, TrayCommand.ActivateScene, SceneId: scene.Id, Swatch: scene.Swatch));
 
         // "All off" closes every area submenu, so an area can be switched off even when the bridge
         // reports no scenes for it — but only when there is something to address it to. An area

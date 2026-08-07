@@ -24,6 +24,9 @@ public class TrayMenuModelTests
         return area;
     }
 
+    private static readonly SwatchColor[] SampleSwatch =
+        [new(255, 0, 0), new(0, 255, 0)];
+
     private static List<Area> SampleAreas() => new()
     {
         AreaWith("1", "Living Room", "living_room", "gl-living", ("sA", "Bright"), ("sB", "Relax")),
@@ -209,6 +212,33 @@ public class TrayMenuModelTests
         var garage = nodes.OfType<TrayMenuSubmenu>().Single();
         Assert.Contains(garage.Items.OfType<TrayMenuLabel>(), l => l.Text == "No scenes");
         Assert.Contains(garage.Items.OfType<TrayMenuItem>(), i => i.Command == TrayCommand.TurnAreaOff);
+    }
+
+    [Fact]
+    public void A_scene_item_carries_its_swatch_to_the_ui_layer()
+    {
+        // Core does the colour maths; the UI only paints. That split only holds if the colours
+        // actually travel with the menu node.
+        var area = AreaWith("1", "Lounge", "living_room");
+        area.Scenes.Add(new SceneRef { Id = "sA", Name = "Bright", Swatch = SampleSwatch });
+
+        var nodes = TrayMenuModel.Build(isConnected: true, new List<Area> { area });
+
+        var bright = nodes.OfType<TrayMenuSubmenu>().Single()
+            .Items.OfType<TrayMenuItem>().Single(i => i.Text == "Bright");
+        Assert.Equal(SampleSwatch, bright.Swatch);
+    }
+
+    [Fact]
+    public void Non_scene_items_carry_no_swatch()
+    {
+        var nodes = TrayMenuModel.Build(isConnected: true, SampleAreas());
+
+        var everyItem = nodes.OfType<TrayMenuItem>()
+            .Concat(nodes.OfType<TrayMenuSubmenu>().SelectMany(s => s.Items).OfType<TrayMenuItem>())
+            .Where(i => i.Command != TrayCommand.ActivateScene);
+
+        Assert.All(everyItem, i => Assert.Null(i.Swatch));
     }
 
     // ---- Invariants across every branch ---------------------------------------

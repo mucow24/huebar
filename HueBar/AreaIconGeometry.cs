@@ -27,7 +27,10 @@ internal static class AreaIconGeometry
     /// <summary>Matches the size Segoe Fluent Icons render at in a menu row, so a area icon and a
     /// system icon sitting in the same column come out the same size. This is the one metric this
     /// file picks, and it is a property of the artwork, not an imitation of a system measurement.</summary>
-    private const double IconSize = 16;
+    /// <summary>The size the menu's icon slot shows its content at — a Viewbox fixed at 16×16,
+    /// established by measurement. Shared with <see cref="SceneSwatchIcon"/> so both occupants of
+    /// the column agree on one number.</summary>
+    internal const double IconSize = 16;
 
     private static readonly Dictionary<AreaIcon, string> Paths = new()
     {
